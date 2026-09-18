@@ -1,0 +1,32 @@
+{
+  "name": "mini-blockchain-voting",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Blockchain mini voi co che dong thuan bo phieu (PBFT rut gon) - bai tap De Z",
+  "type": "module",
+  "scripts": {
+    "node1": "tsx src/main.ts v1",
+    "node2": "tsx src/main.ts v2",
+    "node3": "tsx src/main.ts v3",
+    "node4": "tsx src/main.ts v4",
+    "cli": "tsx src/cli/index.ts",
+    "start:all": "bash scripts/start-all.sh",
+    "stop:all": "bash scripts/stop-all.sh",
+    "logs": "tail -f logs/*.log",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "demo": "tsx src/demo.ts"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
