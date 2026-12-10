@@ -9,12 +9,12 @@ vì thầy có thể hỏi bất kỳ ai về bức tranh tổng thể.
 
 ## Bảng tổng — chia việc đã cân bằng
 
-| | Chủ đề | File phụ trách | Dòng code | Test | Trình bày |
-|---|---|---|---|---|---|
-| **TV1** | Cấu trúc dữ liệu, toàn vẹn chuỗi, tập validator **+ mở đầu giới thiệu đề tài** | `src/core/*` (hash, merkle, block, blockchain), `src/types.ts`, `src/consensus/validatorSet.ts` | ~620 | `core.test.ts` (16 test) | Mở đầu + màn "sửa trộm block" |
-| **TV2** | Ví, chữ ký số, giao dịch, phía người dùng | `src/wallet/*` (keys, transaction, state, mempool), `src/config/genesis.ts`, `src/cli/index.ts` | ~710 | `wallet.test.ts` (17 test) | Màn "gửi giao dịch" |
-| **TV3** | Đồng thuận bỏ phiếu ★ trọng tâm đề bài | `src/consensus/vote.ts`, `src/consensus/engine.ts` | ~630 | `consensus.test.ts` (11 test) | Màn "bỏ phiếu" + "tắt leader" |
-| **TV4** | Mạng P2P, lắp ghép node, vận hành **+ kết luận** | `src/network/*` (p2p, node, api), `src/main.ts`, `src/demo.ts`, `scripts/*.sh` | ~700 | `network.test.ts` (11 test) | Khởi động mạng, đồng bộ, dừng an toàn, kết luận |
+| | Người | Chủ đề | File phụ trách | Dòng code | Test | Trình bày |
+|---|---|---|---|---|---|---|
+| **TV1** | **Nguyễn Hồng Phúc** (nhóm trưởng) | Cấu trúc dữ liệu, toàn vẹn chuỗi, tập validator **+ mở đầu giới thiệu đề tài** | `src/core/*` (hash, merkle, block, blockchain), `src/types.ts`, `src/consensus/validatorSet.ts` | ~620 | `core.test.ts` (16 test) | Mở đầu + màn "sửa trộm block" |
+| **TV2** | **Nguyễn Hải Ninh** | Ví, chữ ký số, giao dịch, phía người dùng | `src/wallet/*` (keys, transaction, state, mempool), `src/config/genesis.ts`, `src/cli/index.ts` | ~710 | `wallet.test.ts` (17 test) | Màn "gửi giao dịch" |
+| **TV3** | **Nguyễn Hữu Quân** | Đồng thuận bỏ phiếu ★ trọng tâm đề bài | `src/consensus/vote.ts`, `src/consensus/engine.ts` | ~630 | `consensus.test.ts` (11 test) | Màn "bỏ phiếu" + "tắt leader" |
+| **TV4** | **Trần Văn Hồng Quân** | Mạng P2P, lắp ghép node, vận hành **+ kết luận** | `src/network/*` (p2p, node, api), `src/main.ts`, `src/demo.ts`, `scripts/*.sh` | ~700 | `network.test.ts` (11 test) | Khởi động mạng, đồng bộ, dừng an toàn, kết luận |
 
 **Vì sao chia như vậy là hợp lý:**
 - **TV1** gánh **phần mở đầu**: giới thiệu đề tài và kiến trúc cho thầy hiểu trước khi vào chi tiết.
@@ -78,13 +78,13 @@ Thuộc lòng sơ đồ này là trả lời được câu "code chạy như th�
 
 ---
 
-## Thành viên 1 — Cấu trúc dữ liệu & toàn vẹn chuỗi (+ mở đầu)
+## Thành viên 1 — Nguyễn Hồng Phúc (nhóm trưởng): Cấu trúc dữ liệu & toàn vẹn chuỗi (+ mở đầu)
 
 **File:** `src/types.ts`, `src/core/hash.ts`, `merkle.ts`, `block.ts`, `blockchain.ts`,
 `src/consensus/validatorSet.ts`, `tests/core.test.ts`
 
 **Phần mở đầu (~2 phút):** giới thiệu đề tài (Phần chung mục 1), vẽ kiến trúc 4 tầng trong README,
-nói ai phụ trách tầng nào, nêu **3 con số** N = 4, quorum = 3, f = 1, rồi chuyển lời cho TV4 khởi động mạng.
+nói ai phụ trách tầng nào, nêu **3 con số** N = 4, quorum = 3, f = 1, rồi vào phần demo của mình.
 
 **Phải hiểu và giải thích được:**
 - `types.ts`: 5 kiểu dữ liệu chính — Transaction, Block, Vote, ValidatorInfo, P2PMessage.
@@ -112,7 +112,7 @@ npm run cli -- verify --node http://127.0.0.1:4002    # ✔ node v2 vẫn hợp 
 
 ---
 
-## Thành viên 2 — Ví, chữ ký số, giao dịch
+## Thành viên 2 — Nguyễn Hải Ninh: Ví, chữ ký số, giao dịch
 
 **File:** `src/wallet/keys.ts`, `transaction.ts`, `state.ts`, `mempool.ts`, `src/config/genesis.ts`,
 `src/cli/index.ts`, `tests/wallet.test.ts`
@@ -132,13 +132,14 @@ npm run cli -- verify --node http://127.0.0.1:4002    # ✔ node v2 vẫn hợp 
 **Màn demo của TV2:**
 ```bash
 npm run cli -- wallets
-npm run cli -- tx alice bob 100 --fee 2
-npm run cli -- mempool
+npm run cli -- tx alice carol 50
+npm run cli -- mempool      # gõ ngay, trước khi block được chốt
+npm run cli -- balances
 ```
 
 ---
 
-## Thành viên 3 — Cơ chế đồng thuận bỏ phiếu ★ trọng tâm đề bài
+## Thành viên 3 — Nguyễn Hữu Quân: Cơ chế đồng thuận bỏ phiếu ★ trọng tâm đề bài
 
 **File:** `src/consensus/vote.ts`, `engine.ts`, `tests/consensus.test.ts`
 
@@ -157,7 +158,7 @@ rồi tắt node đang là leader → xem log `⏰ ĐỔI LEADER` → block vẫ
 
 ---
 
-## Thành viên 4 — Mạng P2P, lắp ghép node, vận hành (+ kết luận)
+## Thành viên 4 — Trần Văn Hồng Quân: Mạng P2P, lắp ghép node, vận hành (+ kết luận)
 
 **File:** `src/network/p2p.ts`, `node.ts`, `api.ts`, `src/main.ts`, `src/demo.ts`, `scripts/*.sh`,
 `tests/network.test.ts`
@@ -171,7 +172,7 @@ rồi tắt node đang là leader → xem log `⏰ ĐỔI LEADER` → block vẫ
 - **API tách 2 nhóm**: `/p2p/*` cho node nói với node; phần còn lại cho người dùng.
 - **`demo.ts`**: dựng 4 node trong một tiến trình, thay HTTP bằng gọi hàm trực tiếp — logic đồng thuận y hệt.
 
-**Màn demo của TV4:** khởi động mạng; bật lại node vừa tắt → tự đồng bộ; tắt 2 node → mạng dừng an toàn;
+**Màn demo của TV4:** bật lại node vừa tắt ở màn của TV3 → tự đồng bộ; tắt 2 node → mạng dừng an toàn;
 `npm test` (55 test). **Kết luận:** tóm tắt những gì hệ làm được và còn thiếu (câu 25 trong
 [`CAU-HOI-VAN-DAP.md`](CAU-HOI-VAN-DAP.md)).
 
@@ -181,13 +182,11 @@ rồi tắt node đang là leader → xem log `⏰ ĐỔI LEADER` → block vẫ
 
 | # | Ai | Nội dung | Thời gian |
 |---|---|---|---|
-| 1 | TV1 | Giới thiệu đề tài, kiến trúc 4 tầng, hành trình 1 giao dịch | 2' |
-| 2 | TV4 | Khởi động 4 node, `validators` | 1' |
-| 3 | TV2 | Ví, ký giao dịch tại máy, mempool, nonce chống gửi lại | 4' |
-| 4 | TV3 | 4 pha bỏ phiếu trên log, `consensus` | 3' |
-| 5 | TV1 | Block, bằng chứng đồng thuận, **sửa trộm → verify phát hiện** | 3' |
-| 6 | TV3 + TV4 | Tắt leader → đổi leader; bật lại → tự đồng bộ | 3' |
-| 7 | TV4 | Tắt 2 node → dừng an toàn; `npm test`; kết luận | 3' |
+| — | Cả nhóm | **Chuẩn bị trước giờ:** bật 4 node, gửi sẵn 1 giao dịch để có block #1 | — |
+| 1 | TV1 — Phúc | Giới thiệu đề tài, kiến trúc 4 tầng, 3 con số; block, bằng chứng đồng thuận; **sửa trộm → verify phát hiện** | 5' |
+| 2 | TV2 — Ninh | Ví, ký giao dịch tại máy, mempool, nonce chống gửi lại, số dư | 4' |
+| 3 | TV3 — Hữu Quân | 4 pha bỏ phiếu trên log, `consensus`; tắt leader → đổi leader | 5' |
+| 4 | TV4 — Hồng Quân | Bật lại node → tự đồng bộ; tắt 2 node → dừng an toàn; `npm test`; kết luận | 5' |
 | — | Cả nhóm | Vấn đáp — mỗi người trả lời phần mình, ai cũng nói được Phần chung | |
 
 Kịch bản lệnh chi tiết: [`KICH-BAN-DEMO.md`](KICH-BAN-DEMO.md).
