@@ -1,0 +1,2 @@
+# Script bash phai giu dau dong kieu Linux (LF), neu khong Git Bash tren Windows bao loi $'\r'
+*.sh text eol=lf

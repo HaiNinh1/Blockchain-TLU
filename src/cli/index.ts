@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 4 · MẠNG]  cli/index.ts — Công cụ dòng lệnh (đóng vai người dùng)
+   [THÀNH VIÊN 2 · VÍ]  cli/index.ts — Công cụ dòng lệnh = "ví" của người dùng
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Cho phép tạo/gửi giao dịch và xem mọi thứ đang diễn ra.
    • Ai gọi file này?  Bạn, qua lệnh:  npm run cli -- <lệnh>
@@ -52,6 +52,7 @@ Blockchain mini - CLI
   consensus                  Diễn biến bỏ phiếu + nhật ký từng bước
   validators                 Danh sách validator + ngưỡng quorum
   verify                     Kiểm tra tính toàn vẹn của cả chuỗi
+  tamper <height>            [DEMO] Giả làm kẻ xấu sửa trộm 1 block cũ trên node này
   tx <từ> <đến> <sốTiền> [--fee 1]     Tạo + ký + gửi giao dịch
   spam <sốLượng>             Sinh nhiều giao dịch ngẫu nhiên (để demo)
   watch                      Theo dõi 4 node theo thời gian thực
@@ -133,7 +134,15 @@ Blockchain mini - CLI
 
   async verify() {
     const result = await api<any>('/verify');
-    console.log(result.valid ? `✔ CHUỖI HỢP LỆ — đã kiểm tra ${result.checkedBlocks} block (hash, liên kết, và đủ 2/3 chữ ký)` : `✘ LỖI: ${result.error}`);
+    console.log(result.valid ? `✔ CHUỖI HỢP LỆ — đã kiểm tra ${result.checkedBlocks} block sau genesis (hash, liên kết, chữ ký từng giao dịch, và đủ 2/3 phiếu)` : `✘ LỖI: ${result.error}`);
+  },
+
+  async tamper() {
+    const height = positional[1];
+    if (!height) throw new Error('Cú pháp: npm run cli -- tamper <height>   (ví dụ: tamper 1)');
+    const result = await api<{ ghiChu: string }>(`/demo/tamper/${height}`, { method: 'POST' });
+    console.log(`  ⚠ ${result.ghiChu} (chỉ trên node ${NODE_URL})`);
+    console.log('  → Giờ chạy:  npm run cli -- verify   để xem hệ thống phát hiện');
   },
 
   async tx() {

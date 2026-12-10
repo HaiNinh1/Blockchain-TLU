@@ -29,7 +29,7 @@ main.ts
    │  ② config/genesis.ts › validatorSecretById('v1')   → lấy danh tính + khoá riêng
    │  ③ new BlockchainNode({ self })
    │        │
-   │        ├─ new ValidatorSet(VALIDATORS)      ← TV3: ai được bỏ phiếu, quorum = 3
+   │        ├─ new ValidatorSet(VALIDATORS)      ← TV1: ai được bỏ phiếu, quorum = 3
    │        ├─ new WorldState(GENESIS_BALANCES)  ← TV2: sổ số dư ban đầu
    │        ├─ new Blockchain(state, validators) ← TV1: tạo sẵn block genesis
    │        ├─ new Mempool(state)                ← TV2: phòng chờ rỗng
@@ -196,6 +196,33 @@ cửa kiểm tra như block mới, phải có đủ ≥ 2/3 chữ ký validator 
 
 ---
 
+## LUỒNG 5 — Kẻ xấu sửa trộm block cũ, lệnh verify phát hiện (màn demo của TV1)
+
+```
+Bạn gõ:  npm run cli -- tamper 1
+   │
+   └─ cli/index.ts › tamper()                       ← TV2
+         └─ POST /demo/tamper/1  ──HTTP──►  api.ts   ← TV4
+               └─ blockchain.ts › tamperForDemo(1)   ← TV1
+                     └─ đổi amount của giao dịch đầu tiên thành 999999
+                        (giữ nguyên hash và chữ ký cũ — đúng kiểu kẻ xấu sửa dữ liệu)
+
+Bạn gõ:  npm run cli -- verify
+   │
+   └─ cli/index.ts › verify()
+         └─ GET /verify  ──HTTP──►  api.ts
+               └─ blockchain.ts › verifyChain()     duyệt từng block từ #1:
+                     ├─ block.ts › validateBlockStructure()   → Merkle root, block hash
+                     ├─ prevHash có nối đúng block trước không
+                     ├─ transaction.ts › validateTransaction() → ✘ "Hash giao dịch không khớp nội dung"
+                     └─ vote.ts › verifyCommitProof()          → đủ 3 chữ ký validator
+```
+
+⭐ **Điểm cần nhấn:** chỉ node v1 bị sửa. Chạy `verify --node http://127.0.0.1:4002` thì node v2
+vẫn hợp lệ — mỗi node giữ bản sao riêng, sửa một bản không lừa được ai.
+
+---
+
 ## Bảng tra cứu nhanh: "Chuyện này xảy ra ở file nào?"
 
 | Câu hỏi | File | Hàm |
@@ -212,3 +239,5 @@ cửa kiểm tra như block mới, phải có đủ ≥ 2/3 chữ ký validator 
 | Leader chết thì xử lý ở đâu? | `consensus/engine.ts` | `onRoundTimeout()` |
 | Node tụt hậu bắt kịp ở đâu? | `network/node.ts` | `syncWithPeers()` |
 | Kiểm tra cả chuỗi ở đâu? | `core/blockchain.ts` | `verifyChain()` |
+| Demo sửa trộm block ở đâu? | `core/blockchain.ts` | `tamperForDemo()` |
+| Node khởi động ở đâu? | `src/main.ts` | (5 bước từ trên xuống) |

@@ -1,9 +1,10 @@
-/** [THÀNH VIÊN 2] Kiểm thử: chữ ký số, giao dịch, sổ số dư, phòng chờ giao dịch */
+/** [THÀNH VIÊN 2] Kiểm thử: chữ ký số, giao dịch, sổ số dư, phòng chờ giao dịch, cấu hình genesis */
 import { describe, expect, it } from 'vitest';
 import { generateKeyPair, keyPairFromPassphrase, signMessage, verifySignature } from '../src/wallet/keys.js';
 import { createTransaction, validateTransaction } from '../src/wallet/transaction.js';
 import { WorldState } from '../src/wallet/state.js';
 import { Mempool } from '../src/wallet/mempool.js';
+import { DEMO_ACCOUNTS, GENESIS_BALANCES, VALIDATORS, walletOf } from '../src/config/genesis.js';
 
 const alice = keyPairFromPassphrase('alice');
 const bob = keyPairFromPassphrase('bob');
@@ -95,5 +96,17 @@ describe('Mempool (phòng chờ giao dịch)', () => {
     const pool = new Mempool(state);
     expect(pool.add(createTransaction({ privateKey: alice.privateKey, to: bob.address, amount: 60, fee: 0, nonce: 0 }))).toBeNull();
     expect(pool.add(createTransaction({ privateKey: alice.privateKey, to: bob.address, amount: 60, fee: 0, nonce: 1 }))).toContain('Số dư không đủ');
+  });
+});
+
+describe('Cấu hình genesis (ví demo & validator)', () => {
+  it('mỗi ví demo có sẵn 1000 đồng', () => {
+    for (const ten of DEMO_ACCOUNTS) expect(GENESIS_BALANCES[walletOf(ten).address]).toBe(1000);
+  });
+  it('4 validator có 4 địa chỉ khác nhau', () => {
+    expect(new Set(VALIDATORS.map((v) => v.address)).size).toBe(4);
+  });
+  it('thông tin công khai của validator KHÔNG chứa khoá riêng', () => {
+    for (const v of VALIDATORS) expect('privateKey' in v).toBe(false);
   });
 });

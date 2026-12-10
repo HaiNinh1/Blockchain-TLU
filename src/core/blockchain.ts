@@ -6,7 +6,8 @@
    • Ai gọi file này?  consensus/engine.ts (nối block sau khi commit),
                        network/node.ts (nối block tải về khi đồng bộ),
                        network/api.ts (đọc dữ liệu trả cho người dùng)
-   • File này gọi ai?  core/block.ts, consensus/vote.ts, wallet/state.ts
+   • File này gọi ai?  core/block.ts, consensus/vote.ts, wallet/state.ts,
+                       wallet/transaction.ts (kiểm tra lại giao dịch khi verify)
 
    💡 ĐIỂM KHÁC BIỆT LỚN NHẤT so với Bitcoin: ở đây KHÔNG AI ĐÀO cả.
       Điều kiện để một block được vào chuỗi là "có ≥ 2/3 validator ký đồng ý",
@@ -17,6 +18,7 @@ import { createGenesisBlock, validateBlockStructure } from './block.js';
 import { verifyCommitProof } from '../consensus/vote.js';
 import type { ValidatorSet } from '../consensus/validatorSet.js';
 import type { WorldState } from '../wallet/state.js';
+import { validateTransaction } from '../wallet/transaction.js';
 
 export class Blockchain {
   /** Toàn bộ chuỗi, phần tử [0] luôn là block genesis */
@@ -61,7 +63,7 @@ export class Blockchain {
   }
 
   /* ═════════════════════════════════════════════════════════════════════════
-     5 ĐIỀU KIỆN ĐỂ MỘT BLOCK ĐƯỢC CHẤP NHẬN
+     5 ĐIỀU KIỆN ĐỂ MỘT BLOCK ĐƯỢC CHẤP NHẬN (+ điều kiện ⑥ khi nối thật)
      ═════════════════════════════════════════════════════════════════════════
      @param requireCommitProof
         false → đang ở pha ĐỀ XUẤT, block chưa có phiếu nào, bỏ qua điều kiện 5.
@@ -129,10 +131,32 @@ export class Blockchain {
       if (block.header.prevHash !== this.blocks[i - 1].hash)
         return { valid: false, error: `Block #${i}: đứt liên kết prevHash`, checkedBlocks: i };
 
+      // Kiểm tra lại TỪNG giao dịch: nội dung có còn khớp hash và chữ ký không?
+      // (bắt được trường hợp kẻ xấu sửa số tiền nhưng giữ nguyên mã giao dịch)
+      for (const tx of block.transactions) {
+        const loiGiaoDich = validateTransaction(tx);
+        if (loiGiaoDich) return { valid: false, error: `Block #${i}, giao dịch ${tx.hash.slice(0, 10)}: ${loiGiaoDich}`, checkedBlocks: i };
+      }
+
       const loiPhieu = verifyCommitProof(block.commitVotes, block.hash, block.header.height, this.validators);
       if (loiPhieu) return { valid: false, error: `Block #${i}: ${loiPhieu}`, checkedBlocks: i };
     }
-    return { valid: true, checkedBlocks: this.blocks.length };
+    return { valid: true, checkedBlocks: this.blocks.length - 1 }; // không tính block genesis
+  }
+
+  /**
+   * ⚠ CHỈ DÙNG ĐỂ DEMO: đóng vai kẻ xấu sửa trộm một block CŨ ngay trong bộ nhớ
+   * của node này (đổi số tiền của giao dịch đầu tiên thành 999999).
+   * Mục đích: chạy `npm run cli -- verify` để thấy hệ thống phát hiện ngay.
+   * Node khác KHÔNG bị ảnh hưởng — mỗi node giữ bản sao riêng của chuỗi.
+   * @returns null nếu sửa được, hoặc lý do không sửa được.
+   */
+  tamperForDemo(height: number): string | null {
+    const block = this.blocks[height];
+    if (!block || height === 0) return 'Chỉ sửa được block đã có, từ #1 trở đi';
+    if (block.transactions.length === 0) return `Block #${height} không có giao dịch nào để sửa`;
+    block.transactions[0].amount = 999999; // sửa số tiền, giữ nguyên hash và chữ ký cũ
+    return null;
   }
 
   /** Tra cứu một giao dịch trong toàn chuỗi theo hash */

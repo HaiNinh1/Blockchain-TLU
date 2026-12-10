@@ -25,7 +25,7 @@ export function createApi(node: BlockchainNode) {
       validator: node.self.id,
       ten: node.self.name,
       diaChi: node.self.address,
-      endpoints: ['/status', '/chain', '/blocks/:height', '/mempool', '/consensus', '/validators', '/balances', '/balance/:address', '/verify', '/tx (POST)'],
+      endpoints: ['/status', '/chain', '/blocks/:height', '/mempool', '/consensus', '/validators', '/balances', '/balance/:address', '/verify', '/tx (POST)', '/demo/tamper/:height (POST)'],
     });
   });
 
@@ -107,6 +107,16 @@ export function createApi(node: BlockchainNode) {
     const error = node.submitTransaction(tx);
     if (error) return res.status(400).json({ ok: false, error });
     res.json({ ok: true, hash: tx.hash, ghiChu: 'Giao dich da vao mempool, doi duoc bo phieu vao block' });
+  });
+
+  /**
+   * ⚠ CHỈ ĐỂ DEMO: giả làm kẻ xấu sửa trộm block cũ trên node NÀY.
+   * Sau đó gọi GET /verify sẽ thấy hệ thống báo lỗi. Tắt bật lại node là hết.
+   */
+  app.post('/demo/tamper/:height', (req, res) => {
+    const error = node.chain.tamperForDemo(Number(req.params.height));
+    if (error) return res.status(400).json({ ok: false, error });
+    res.json({ ok: true, ghiChu: `Da sua so tien giao dich dau tien cua block #${req.params.height} thanh 999999` });
   });
 
   /* ─────────────────────── NHÓM 2: DÀNH CHO CÁC NODE ───────────────────── */

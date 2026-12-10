@@ -146,12 +146,12 @@ export class BlockchainNode {
         daThem++;
       }
 
-      if (daThem > 0) {
-        this.mempool.prune();
-        this.log('ĐỒNG BỘ', `Tải ${daThem} block từ ${peer.id}, đã kiểm tra chữ ký đầy đủ → chiều cao hiện tại ${this.chain.height}`);
-        this.engine.notifyChainAdvanced(); // báo bộ máy đồng thuận nhảy tới chiều cao mới
-      }
-      return; // mỗi lượt chỉ đồng bộ với một peer là đủ
+      if (daThem === 0) continue; // peer này gửi block hỏng/giả → thử hỏi peer tiếp theo
+
+      this.mempool.prune();
+      this.log('ĐỒNG BỘ', `Tải ${daThem} block từ ${peer.id}, đã kiểm tra chữ ký đầy đủ → chiều cao hiện tại ${this.chain.height}`);
+      this.engine.notifyChainAdvanced(); // báo bộ máy đồng thuận nhảy tới chiều cao mới
+      return; // đã tải được từ một peer là đủ cho lượt này
     }
   }
 

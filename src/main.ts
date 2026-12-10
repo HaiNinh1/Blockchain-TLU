@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   ĐIỂM KHỞI CHẠY MỘT NODE
+   [THÀNH VIÊN 4 · MẠNG]  main.ts — ĐIỂM KHỞI CHẠY MỘT NODE
    ───────────────────────────────────────────────────────────────────────────
    Chạy:   npm run node1        (tương đương: npx tsx src/main.ts v1)
 
@@ -40,11 +40,13 @@ console.log(`  ${self.name}   (${self.id})`);
 console.log(`  Địa chỉ nhận phí: ${self.address}`);
 console.log('═'.repeat(70));
 
-// Bước 4: mở cổng HTTP rồi khởi động bộ máy đồng thuận
+// Bước 4: mở cổng HTTP để người dùng và các node khác gọi tới
 const server = startApi(node);
+
+// Bước 5: khởi động bộ máy đồng thuận + đồng bộ định kỳ
 node.start();
 
-// Bước 5: tắt cho gọn khi nhấn Ctrl+C
+// Khi tắt: dọn dẹp cho gọn khi nhấn Ctrl+C
 function shutdown() {
   console.log(`\n[${self.id}] Đang dừng node...`);
   node.stop();

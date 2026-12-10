@@ -8,7 +8,9 @@ for id in v1 v2 v3 v4; do
     echo "  $id da chay san (PID $(cat logs/$id.pid))"
     continue
   fi
-  npx tsx src/main.ts "$id" > "logs/$id.log" 2>&1 &
+  # Chay thang "node --import tsx" (khong qua npx) de moi node chi la MOT tien trinh
+  # -> stop-all.sh tat dung tien trinh do, ke ca tren Windows (Git Bash)
+  node --import tsx src/main.ts "$id" > "logs/$id.log" 2>&1 &
   echo $! > "logs/$id.pid"
   echo "  Da khoi dong $id (PID $!) -> logs/$id.log"
 done

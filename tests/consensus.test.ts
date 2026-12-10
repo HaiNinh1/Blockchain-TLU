@@ -1,4 +1,4 @@
-/** [THÀNH VIÊN 3] Kiểm thử: tập validator, lá phiếu và bộ máy đồng thuận */
+/** [THÀNH VIÊN 3] Kiểm thử: lá phiếu và bộ máy đồng thuận */
 import { describe, expect, it } from 'vitest';
 import { ValidatorSet } from '../src/consensus/validatorSet.js';
 import { createVote, tallyVotes, verifyCommitProof, verifyVote } from '../src/consensus/vote.js';
@@ -18,19 +18,6 @@ import {
 import { NIL, type P2PMessage } from '../src/types.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-describe('Tập validator', () => {
-  const set = new ValidatorSet(VALIDATORS);
-  it('quorum = ⌊2N/3⌋ + 1 = 3 trên 4 validator', () => expect(set.quorum).toBe(3));
-  it('chịu được tối đa 1 node hỏng (N = 3f + 1)', () => expect(set.faultTolerance).toBe(1));
-  it('leader luân phiên theo chiều cao', () => {
-    const leaders = [0, 1, 2, 3, 4].map((h) => set.leaderFor(h, 0).id);
-    expect(leaders).toEqual(['v1', 'v2', 'v3', 'v4', 'v1']);
-  });
-  it('tăng round thì đổi leader (view change)', () => {
-    expect(set.leaderFor(0, 1).id).not.toBe(set.leaderFor(0, 0).id);
-  });
-});
 
 describe('Lá phiếu', () => {
   const v1 = VALIDATOR_SECRETS[0];

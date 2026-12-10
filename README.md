@@ -14,7 +14,7 @@ với ngưỡng **2/3 số phiếu**.
 ```bash
 npm install          # cài phụ thuộc (chỉ express + công cụ dev)
 npm run demo         # ⭐ XEM TRƯỚC CÁI NÀY: tường thuật toàn bộ luồng chạy bằng tiếng Việt
-npm test             # chạy 38 unit test
+npm test             # chạy 55 unit test
 npm run start:all    # khởi động mạng thật: 4 node, 4 tiến trình (cổng 4001-4004)
 
 npm run cli -- wallets     # xem 4 ví demo
@@ -22,6 +22,7 @@ npm run cli -- spam 3      # gửi 3 giao dịch → xem chúng được bỏ ph
 npm run cli -- chain       # xem chuỗi khối
 npm run cli -- balances    # xem số dư
 npm run cli -- verify      # kiểm tra toàn vẹn chuỗi
+npm run cli -- tamper 1    # [demo] giả làm kẻ xấu sửa block #1 → chạy verify để thấy bị phát hiện
 
 npm run stop:all     # dừng tất cả
 ```
@@ -40,34 +41,34 @@ npm run node4   # terminal 4
 ## 2. Kiến trúc — 4 tầng cho 4 thành viên
 
 ```
-        ┌────────────────────────────────────────────────────────────┐
-        │  CLI / REST API — người dùng gửi giao dịch, quan sát mạng   │  ← Thành viên 4
-        └────────────────────────────┬───────────────────────────────┘
+                     Người dùng gõ lệnh CLI (ký giao dịch tại máy)
                                      │
         ┌────────────────────────────▼───────────────────────────────┐
-        │  Ví & Chữ ký số: khoá Ed25519, giao dịch, mempool, số dư   │  ← Thành viên 2
+        │  VÍ: CLI, khoá Ed25519, giao dịch, mempool, số dư          │  ← Thành viên 2
         └────────────────────────────┬───────────────────────────────┘
                                      │  giao dịch chờ xác nhận
         ┌────────────────────────────▼───────────────────────────────┐
-        │  ĐỒNG THUẬN: chọn leader, đề xuất, bỏ phiếu 2 vòng, quorum │  ← Thành viên 3
+        │  ĐỒNG THUẬN: đề xuất, 2 vòng bỏ phiếu, đổi leader          │  ← Thành viên 3
         └────────────────────────────┬───────────────────────────────┘
                                      │  block đã được ≥ 2/3 bỏ phiếu
         ┌────────────────────────────▼───────────────────────────────┐
-        │  CORE: Block, hash SHA-256, cây Merkle, chuỗi khối         │  ← Thành viên 1
+        │  CORE: block, hash, Merkle, chuỗi khối, tập validator      │  ← Thành viên 1
         └────────────────────────────────────────────────────────────┘
-                       ▲  Mạng P2P nối 4 node lại với nhau  ▲            ← Thành viên 4
+          ▲  Mạng P2P + REST API: nối 4 node, lắp ghép, đồng bộ  ▲      ← Thành viên 4
 ```
 
 ### Cây thư mục
 
 | Thư mục | Thành viên | Nội dung |
 |---|---|---|
-| `src/core/` | **TV1 — Cấu trúc dữ liệu** | `hash.ts`, `merkle.ts`, `block.ts`, `blockchain.ts` |
-| `src/wallet/` | **TV2 — Mật mã & giao dịch** | `keys.ts`, `transaction.ts`, `state.ts`, `mempool.ts` |
-| `src/consensus/` | **TV3 — Đồng thuận bỏ phiếu** | `validatorSet.ts`, `vote.ts`, `engine.ts` |
-| `src/network/` + `src/cli/` | **TV4 — Mạng & giao diện** | `p2p.ts`, `node.ts`, `api.ts`, `cli/index.ts` |
-| `src/config/genesis.ts` | chung | Danh sách validator, ví demo, số dư khởi tạo |
-| `tests/` | mỗi người 1 file | `core.test.ts`, `wallet.test.ts`, `consensus.test.ts` |
+| Thành viên | File phụ trách | Test | Trình bày |
+|---|---|---|---|
+| **TV1 — Cấu trúc dữ liệu** | `src/types.ts`, `src/core/` (`hash`, `merkle`, `block`, `blockchain`), `src/consensus/validatorSet.ts` | `core.test.ts` | Mở đầu giới thiệu đề tài + màn sửa trộm block |
+| **TV2 — Ví & giao dịch** | `src/wallet/` (`keys`, `transaction`, `state`, `mempool`), `src/config/genesis.ts`, `src/cli/` | `wallet.test.ts` | Màn gửi giao dịch |
+| **TV3 — Đồng thuận bỏ phiếu** | `src/consensus/vote.ts`, `src/consensus/engine.ts` | `consensus.test.ts` | Màn bỏ phiếu + tắt leader |
+| **TV4 — Mạng & vận hành** | `src/network/` (`p2p`, `node`, `api`), `src/main.ts`, `src/demo.ts`, `scripts/` | `network.test.ts` | Khởi động, đồng bộ, dừng an toàn, kết luận |
+
+Mỗi người ~620–710 dòng code. Chi tiết và lý do chia: [`docs/PHAN-CONG-4-NGUOI.md`](docs/PHAN-CONG-4-NGUOI.md).
 
 ### 📚 Tài liệu — đọc theo thứ tự này
 
@@ -75,9 +76,9 @@ npm run node4   # terminal 4
 |---|---|---|
 | 1 | [`docs/HUONG-DAN-DOC-CODE.md`](docs/HUONG-DAN-DOC-CODE.md) | **Người mới**: thuật ngữ, thứ tự đọc file, mẹo đọc TypeScript |
 | 2 | [`docs/LUONG-CHAY-CODE.md`](docs/LUONG-CHAY-CODE.md) | Truy vết: gõ lệnh này thì code chạy qua file nào, hàm nào |
-| 3 | [`docs/PHAN-CONG-4-NGUOI.md`](docs/PHAN-CONG-4-NGUOI.md) | Ai làm gì, ai trình bày phần nào |
-| 4 | [`docs/KICH-BAN-DEMO.md`](docs/KICH-BAN-DEMO.md) | Kịch bản 7 màn trình diễn trước lớp |
-| 5 | [`docs/CAU-HOI-VAN-DAP.md`](docs/CAU-HOI-VAN-DAP.md) | 27 câu hỏi thầy hay hỏi + đáp án |
+| 3 | [`docs/PHAN-CONG-4-NGUOI.md`](docs/PHAN-CONG-4-NGUOI.md) | Ai làm gì, ai trình bày phần nào, **phần chung ai cũng phải nắm** |
+| 4 | [`docs/KICH-BAN-DEMO.md`](docs/KICH-BAN-DEMO.md) | Kịch bản trình diễn ~20 phút, mỗi người 4–6 phút |
+| 5 | [`docs/CAU-HOI-VAN-DAP.md`](docs/CAU-HOI-VAN-DAP.md) | 35 câu hỏi thầy hay hỏi + đáp án |
 
 > Mọi file mã nguồn đều mở đầu bằng khối chú thích trả lời 3 câu:
 > **file này làm gì · ai gọi nó · nó gọi ai**. Đọc khối đó trước là định hướng được ngay.
@@ -122,8 +123,8 @@ trung thực, mà validator trung thực không bỏ phiếu hai lần.
 | Tấn công | Bị chặn bởi | Ở đâu |
 |---|---|---|
 | Giả mạo người gửi tiền | Chữ ký số Ed25519 + địa chỉ dẫn xuất từ public key | `wallet/transaction.ts` |
-| Sửa nội dung giao dịch trong block | Merkle root → block hash → chữ ký validator | `core/merkle.ts` |
-| Sửa block cũ trong lịch sử | `prevHash` liên kết + kiểm tra lại bằng chứng phiếu | `core/blockchain.ts` |
+| Sửa nội dung giao dịch trong block | Hash + chữ ký giao dịch → Merkle root → block hash → chữ ký validator | `wallet/transaction.ts`, `core/merkle.ts` |
+| Sửa block cũ trong lịch sử | `prevHash` liên kết + kiểm tra lại chữ ký giao dịch + bằng chứng phiếu | `core/blockchain.ts › verifyChain` |
 | Gửi lại giao dịch cũ (replay) | `nonce` tăng dần theo từng tài khoản | `wallet/state.ts` |
 | Tiêu quá số dư | Kiểm tra ở mempool và khi áp dụng block | `wallet/state.ts` |
 | Người ngoài bỏ phiếu | Kiểm tra tư cách validator + public key khớp | `consensus/vote.ts` |
@@ -146,6 +147,7 @@ trung thực, mà validator trung thực không bỏ phiếu hai lần.
 | `GET /mempool` | Giao dịch đang chờ |
 | `GET /verify` | Duyệt lại toàn chuỗi từ đầu |
 | `POST /tx` | Gửi giao dịch đã ký |
+| `POST /demo/tamper/:height` | **Chỉ để demo**: sửa trộm block cũ trên node này |
 | `POST /p2p/message`, `GET /p2p/blocks` | Kênh nội bộ giữa các node |
 
 ## 6. Các lệnh có sẵn
@@ -153,12 +155,13 @@ trung thực, mà validator trung thực không bỏ phiếu hai lần.
 | Lệnh | Tác dụng |
 |---|---|
 | `npm run demo` | Demo tường thuật 4 màn trong 1 tiến trình — hiểu hệ thống nhanh nhất |
-| `npm test` | 38 unit test của cả 4 thành viên |
+| `npm test` | 55 unit test của cả 4 thành viên |
 | `npm run start:all` / `stop:all` | Bật/tắt cả 4 node chạy nền, log vào `logs/` |
 | `npm run node1` … `node4` | Chạy từng node ở một cửa sổ terminal riêng |
 | `npm run cli -- help` | Danh sách lệnh CLI |
 | `npm run cli -- watch` | Bảng theo dõi 4 node theo thời gian thực |
 | `npm run cli -- consensus` | Nhật ký bỏ phiếu từng bước bằng tiếng Việt |
+| `npm run cli -- tamper 1` | Demo sửa trộm block #1, sau đó chạy `verify` để thấy bị phát hiện |
 | `npm run typecheck` | Kiểm tra kiểu TypeScript |
 
 ## 7. Tuỳ chỉnh khi demo

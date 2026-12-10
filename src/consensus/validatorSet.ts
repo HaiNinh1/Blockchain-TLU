@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 3 · ĐỒNG THUẬN]  validatorSet.ts — Danh sách người bỏ phiếu
+   [THÀNH VIÊN 1 · TẬP VALIDATOR]  validatorSet.ts — Danh sách người bỏ phiếu
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Trả lời 3 câu: AI được bỏ phiếu? CẦN BAO NHIÊU phiếu?
                        AI là leader lúc này?

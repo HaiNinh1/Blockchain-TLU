@@ -49,12 +49,17 @@ Mỗi file đều có **khối chú thích ở đầu** trả lời 3 câu: *fil
 | 7 | `src/consensus/validatorSet.ts` | Ai bỏ phiếu, cần bao nhiêu phiếu, ai là leader | 10 phút |
 | 8 | `src/consensus/vote.ts` | Ký phiếu, kiểm phiếu, đếm phiếu | 15 phút |
 | 9 | **`src/consensus/engine.ts`** | ⭐ Trái tim đề bài. Đọc phần A→F theo thứ tự | 30 phút |
-| 10 | `src/core/blockchain.ts` | Cửa cuối: 5 điều kiện để block vào chuỗi | 10 phút |
+| 10 | `src/core/blockchain.ts` | Cửa cuối: 5 điều kiện (+ đủ phiếu khi nối thật) để block vào chuỗi | 10 phút |
 | 11 | `src/wallet/state.ts` | Tiền được chuyển thật ở đây | 10 phút |
 | 12 | `src/wallet/mempool.ts` | Phòng chờ giao dịch | 10 phút |
 | 13 | `src/network/node.ts` | Xem 4 module trên được lắp lại thế nào | 10 phút |
 | 14 | `src/network/p2p.ts` + `api.ts` | Các node nói chuyện ra sao | 10 phút |
-| 15 | `src/cli/index.ts` | Công cụ dòng lệnh | 10 phút |
+| 15 | `src/cli/index.ts` | Công cụ dòng lệnh = ví của người dùng | 10 phút |
+| 16 | `src/main.ts` | 5 bước khởi động một node | 5 phút |
+
+**Mỗi thành viên** sau khi đọc xong lượt chung ở trên thì đọc kỹ lại file của mình
+(danh sách ở [`PHAN-CONG-4-NGUOI.md`](PHAN-CONG-4-NGUOI.md)) và file test tương ứng trong `tests/` —
+test chính là các ví dụ ngắn nhất cho thấy code của mình làm gì.
 
 Nếu chỉ có 30 phút: đọc **1 → 9 → 10** là đủ nắm ý chính.
 

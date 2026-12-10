@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   DEMO TƯỜNG THUẬT — chạy cả 4 node trong MỘT tiến trình, in ra từng bước
+   [THÀNH VIÊN 4 · MẠNG]  demo.ts — DEMO TƯỜNG THUẬT — chạy cả 4 node trong MỘT tiến trình, in ra từng bước
    ───────────────────────────────────────────────────────────────────────────
    Chạy:   npm run demo
 

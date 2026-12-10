@@ -4,7 +4,7 @@ Sắp xếp theo phần phụ trách. Mỗi câu có **câu trả lời ngắn**
 
 ---
 
-## A. Câu hỏi cho Thành viên 1 (Core)
+## A. Câu hỏi cho Thành viên 1 (Core + types.ts)
 
 **1. Blockchain khác cơ sở dữ liệu thường ở chỗ nào?**
 CSDL thường cho phép sửa/xoá bản ghi tại chỗ. Blockchain chỉ cho *thêm vào cuối*, và mỗi block
@@ -26,12 +26,33 @@ khiến các chữ ký trước đó vô hiệu — phụ thuộc vòng tròn. P
 được kiểm tra riêng. → `core/block.ts` (`hashBlock` chỉ băm header)
 
 **5. Nếu em sửa một giao dịch trong block #1 thì chuyện gì xảy ra?**
-merkleRoot đổi → block hash đổi → (a) `prevHash` của block #2 không còn khớp, và (b) 3 chữ ký
-trong `commitVotes` ký lên hash cũ nên không xác minh được. `npm run cli -- verify` báo lỗi ngay.
+Bị chặn theo từng lớp, sửa lớp nào lộ lớp đó:
+(1) Nội dung mới không khớp **hash giao dịch** và **chữ ký của người gửi** → `validateTransaction()` báo lỗi
+(đây chính là lỗi bạn thấy khi chạy `npm run cli -- tamper 1` rồi `verify`).
+(2) Nếu tính lại hash giao dịch → **merkleRoot** không còn khớp → block hash đổi.
+(3) Block hash đổi → `prevHash` của block #2 không khớp, và 3 chữ ký trong `commitVotes` ký lên hash cũ
+nên vô hiệu. Muốn vá hết phải có khoá riêng của người gửi **và** của 3 validator.
+
+**28. Lệnh `tamper` sửa gì, và vì sao `verify` phát hiện được?**
+Nó đổi số tiền của giao dịch đầu tiên trong block thành 999999 nhưng giữ nguyên hash và chữ ký cũ
+(`blockchain.ts › tamperForDemo`). `verifyChain()` kiểm tra lại từng giao dịch bằng
+`validateTransaction()`: hash tính lại từ nội dung mới không khớp hash cũ → báo lỗi. Nếu kẻ xấu tính
+lại hash thì chữ ký của alice sai; sửa tiếp thì Merkle root vỡ → block hash đổi → 3 chữ ký validator
+và `prevHash` của block sau đều sai. Không có đường thoát.
+
+**29. Sửa trộm trên node v1 thì node v2 có bị ảnh hưởng không?**
+Không. Mỗi node giữ **bản sao riêng** của chuỗi. Node khác chỉ tải block mà nó còn thiếu, và mọi block
+tải về đều bị kiểm tra lại đầy đủ (chữ ký giao dịch + đủ 2/3 phiếu) trước khi nhận. Đó là ý nghĩa
+của chữ "phi tập trung": không có một bản gốc duy nhất để sửa.
+
+**30. `types.ts` để làm gì, sao không viết luôn trong từng file?**
+Nó là "hợp đồng" chung: 4 người code 4 phần khác nhau nhưng phải hiểu giống nhau thế nào là một
+giao dịch, một block, một lá phiếu. Đặt ở một chỗ thì sửa một lần, TypeScript báo lỗi ngay ở mọi file
+dùng sai kiểu.
 
 ---
 
-## B. Câu hỏi cho Thành viên 2 (Mật mã & giao dịch)
+## B. Câu hỏi cho Thành viên 2 (Ví, giao dịch, genesis, CLI)
 
 **6. Chữ ký số hoạt động thế nào? Vì sao không giả mạo được?**
 Ed25519 dùng cặp khoá: khoá riêng ký, khoá công khai xác minh. Từ khoá công khai không suy ngược
@@ -56,6 +77,15 @@ Nếu áp dụng nửa chừng rồi gặp giao dịch lỗi, các node sẽ d�
 khác nhau → mạng phân rã. Nên ta thử trên bản sao trước, hợp lệ toàn bộ mới ghi thật.
 → `WorldState.applyBlock()`
 
+**31. CLI tính `nonce` cho giao dịch sắp gửi thế nào?**
+`nonce` hiện tại trong sổ số dư **cộng** số giao dịch của người này đang nằm trong mempool
+(`cli/index.ts › nextNonce`). Nhờ vậy gửi liên tiếp 3 giao dịch thì chúng mang nonce 0, 1, 2 đúng thứ tự.
+
+**32. Vì sao máy của 4 thành viên ra cùng địa chỉ ví và cùng block genesis?**
+Khoá được sinh **tất định từ mật khẩu** (`keyPairFromPassphrase`), và block genesis dùng
+`GENESIS_TIMESTAMP` cố định (`config/genesis.ts`). Cùng đầu vào → cùng kết quả, không cần trao đổi.
+Hệ thật thì sinh khoá ngẫu nhiên và không bao giờ để khoá riêng trong mã nguồn.
+
 ---
 
 ## C. Câu hỏi cho Thành viên 3 (Đồng thuận) ★ hỏi nhiều nhất
@@ -67,7 +97,7 @@ Với 2/3, bất kỳ hai tập 2/3 nào cũng giao nhau ở **hơn 1/3** số v
 tối đa chỉ là f < 1/3, nên chắc chắn có ít nhất **một validator trung thực** nằm trong cả hai tập —
 người này không bỏ phiếu hai lần, nên hai block đối nghịch không thể cùng đạt ngưỡng.
 
-**12. Vì sao N = 3f + 1?**
+**12. Vì sao N = 3f + 1?** *(TV1 trả lời — `validatorSet.ts` thuộc TV1)*
 Cần chờ được N − f phản hồi (f node có thể im lặng vĩnh viễn). Trong N − f phản hồi đó có thể có
 tới f phản hồi dối trá, còn lại N − 2f là thật. Để phe thật luôn thắng: N − 2f > f ⟹ N > 3f.
 Với N = 4 thì f = 1.
@@ -78,7 +108,7 @@ thấy đủ 2/3 và commit, trong khi node khác chưa thấy đủ, đến rou
 phân nhánh. Vòng precommit là lời tuyên bố công khai "tôi đã **thấy** 2/3 mạng đồng ý", nhờ đó
 mọi node commit đều dựa trên cùng một sự kiện đã được đa số chứng kiến.
 
-**14. Leader được chọn thế nào? Có bị độc quyền không?**
+**14. Leader được chọn thế nào? Có bị độc quyền không?** *(TV1 trả lời — `validatorSet.ts` thuộc TV1)*
 `leader = validators[(height + round) % N]`. Đổi chiều cao thì đổi leader nên không ai tạo block
 mãi; đổi round thì đổi leader nên leader chết sẽ có người thay. → `validatorSet.ts`
 
@@ -117,7 +147,7 @@ Không có timeout, nếu leader chết thì mọi node sẽ chờ vô hạn —
 
 ---
 
-## D. Câu hỏi cho Thành viên 4 (Mạng)
+## D. Câu hỏi cho Thành viên 4 (Mạng, main.ts, demo.ts)
 
 **21. Node mới tham gia làm sao tin được chuỗi nó tải về?**
 Nó không cần tin ai. Với mỗi block tải về, nó tự kiểm tra: hash đúng không, prevHash có nối đúng
@@ -133,9 +163,25 @@ tiến lên miễn còn ≥ 2/3 node liên lạc được với nhau.
 Chỉ vì mục đích học tập: HTTP dễ quan sát bằng trình duyệt và `curl`, dễ trình bày. Blockchain
 thật dùng giao thức P2P riêng có mã hoá và cơ chế khám phá node.
 
-**24. Khoá riêng có bị lộ khi gửi giao dịch không?**
+**24. Khoá riêng có bị lộ khi gửi giao dịch không?** *(TV2 trả lời — CLI thuộc phần TV2)*
 Không. CLI ký ngay tại máy người dùng rồi chỉ gửi giao dịch **đã ký** qua `POST /tx`.
 Node nhận chỉ có chữ ký và public key — đủ để xác minh, không đủ để giả mạo.
+
+**33. Một node khởi động qua những bước nào?**
+`main.ts`: ① đọc id validator từ dòng lệnh → ② lấy khoá của validator đó trong `genesis.ts` →
+③ `new BlockchainNode()` lắp 6 bộ phận (validators, state, chain, mempool, network, engine) →
+④ mở REST API ở cổng 400x → ⑤ `node.start()` chạy bộ máy đồng thuận và đồng bộ định kỳ 4 giây/lần.
+
+**34. `npm run demo` khác chạy mạng thật ở chỗ nào?**
+`demo.ts` cho 4 node chạy trong **một** tiến trình: nó tự lắp chain, mempool, engine (không dùng
+`node.ts`, `api.ts`, `p2p.ts`), hàm `broadcast` gọi thẳng sang node khác thay vì gửi HTTP, và không có
+đồng bộ định kỳ. Còn bộ máy đồng thuận, chuỗi, ví thì dùng **y hệt** code chạy thật — nhờ `engine.ts`
+không biết gì về HTTP, chỉ nhận một hàm `broadcast` từ bên ngoài.
+
+**35. Test phần mạng kiểm tra gì mà không cần bật 4 node?**
+`tests/network.test.ts` mở API ở cổng ngẫu nhiên (cổng 0), thay `broadcast` bằng một mảng để xem node
+đã "phát" gì, và dùng "peer giả" trả về block tuỳ ý để thử đồng bộ: block đủ 3 chữ ký thì nhận,
+block không có phiếu hoặc bị sửa số tiền thì từ chối.
 
 ---
 

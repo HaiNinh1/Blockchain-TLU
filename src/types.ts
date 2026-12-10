@@ -1,9 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [DÙNG CHUNG CẢ NHÓM]  types.ts — Từ điển kiểu dữ liệu của toàn hệ thống
+   [THÀNH VIÊN 1 · CORE]  types.ts — Từ điển kiểu dữ liệu của toàn hệ thống
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Định nghĩa hình dạng của mọi thứ chạy trong hệ thống:
                        giao dịch, block, lá phiếu, validator, bản tin mạng.
                        Đây là "hợp đồng" giữa 4 thành viên — ai cũng phải theo.
+                       TV1 phụ trách giải thích; ai sửa kiểu thì báo cả nhóm.
    • Ai gọi file này?  Tất cả các file khác.
    • File này gọi ai?  Không gọi ai cả (chỉ khai báo kiểu, không có logic).
 

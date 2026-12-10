@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [DÙNG CHUNG CẢ NHÓM]  genesis.ts — Cấu hình mạng
+   [THÀNH VIÊN 2 · VÍ]  genesis.ts — Cấu hình mạng
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Khai báo 4 validator, 4 ví demo và số dư ban đầu.
    • Ai gọi file này?  network/node.ts, cli/index.ts, src/main.ts, src/demo.ts
