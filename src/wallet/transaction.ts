@@ -1,6 +1,9 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    [THÀNH VIÊN 2 · VÍ]  transaction.ts — Tạo & kiểm tra giao dịch
    ───────────────────────────────────────────────────────────────────────────
+   • Tóm tắt 1 câu:   Đóng gói một lệnh chuyển tiền, ký bằng khoá riêng tại máy
+                      người dùng, gắn mã định danh hash và gác 7 lớp kiểm tra
+                      tĩnh chống giả mạo, mạo danh hay sửa trộm nội dung.
    • File này làm gì?  Đóng gói một lần chuyển tiền, ký tên vào đó, và kiểm tra
                        xem một giao dịch nhận được có bị làm giả không.
    • Ai gọi file này?  cli/index.ts (người dùng tạo giao dịch),
@@ -12,17 +15,11 @@ import type { Transaction } from '../types.js';
 import { addressFromPublicKey, keyPairFromSeed, signMessage, verifySignature } from './keys.js';
 
 /**
- * Tạo chuỗi NỘI DUNG chuẩn hoá (canonical JSON) đem đi ký và băm.
- *
- * • Tại sao dùng `canonicalize()` (của TV1 trong core/hash.ts)?
- *   Vì nó sắp xếp các key theo thứ tự A → Z (`amount`, `fee`, `from`, `nonce`, `publicKey`, `timestamp`, `to`).
- *   Nhờ vậy, máy người dùng (CLI) và 4 máy validator nhận JSON qua HTTP chắc chắn
- *   tạo ra CÙNG MỘT CHUỖI từng ký tự → kiểm tra chữ ký và hash luôn khớp.
- *
- * • ⚠ Tại sao KHÔNG đưa `signature` và `hash` vào đây?
- *   Vì tại thời điểm ký, `signature` và `hash` chưa được tính ra; không thể ký lên
- *   chính chữ ký của mình (phụ thuộc vòng tròn). 7 trường bên dưới khoá chặt mọi thông tin
- *   cốt lõi: ai gửi, gửi cho ai, bao nhiêu tiền, phí bao nhiêu, thứ tự mấy, lúc nào, khoá nào.
+ * TÁC DỤNG: Gom 7 trường nội dung cốt lõi của giao dịch thành 1 chuỗi JSON chuẩn hoá (sắp key A→Z) để đem đi KÝ và BĂM.
+ * Ý NGHĨA:
+ * • Nếu dùng `JSON.stringify` thường, 2 máy khác thứ tự key (`{from, to}` vs `{to, from}`) sẽ ra 2 chuỗi khác nhau
+ *   → chữ ký thật cũng bị báo sai! Dùng `canonicalize()` đảm bảo mọi máy luôn tạo ra cùng 1 chuỗi từng ký tự.
+ * • Phải loại `signature` và `hash` ra vì lúc ký 2 trường đó chưa tồn tại (không thể tự ký lên chính chữ ký của mình).
  */
 export function txPayload(tx: Transaction): string {
   return canonicalize({
@@ -37,39 +34,40 @@ export function txPayload(tx: Transaction): string {
 }
 
 /**
- * Mã định danh duy nhất (ID) của giao dịch = SHA-256 của 7 trường nội dung.
- * Nếu bất kỳ trường nào (ví dụ `amount`) bị sửa → `hashTransaction(tx)` ra chuỗi khác hoàn toàn.
+ * TÁC DỤNG: Tính mã định danh duy nhất (`hash`) của giao dịch bằng SHA-256 trên 7 trường nội dung.
+ * Ý NGHĨA: Dù đã có `signature`, vẫn cần `hash` làm ID ngắn gọn cố định để Mempool chống trùng nhanh O(1),
+ * người dùng tra cứu giao dịch, cây Merkle gom vào block, và phát hiện ngay nếu nội dung bị sửa trộm.
  */
 export function hashTransaction(tx: Transaction): string {
   return sha256(txPayload(tx));
 }
 
-/** Dữ liệu đầu vào khi người dùng (hoặc test) muốn tạo giao dịch mới */
+/** Dữ liệu đầu vào khi tạo giao dịch mới */
 export interface CreateTxInput {
-  privateKey: string; // Khoá riêng của người gửi — chỉ dùng ngay tại máy để ký, KHÔNG đưa vào object Transaction trả về!
+  privateKey: string; // Khoá riêng người gửi — chỉ dùng tại máy để ký, KHÔNG đưa vào object Transaction!
   to: string;         // Địa chỉ ví người nhận (dạng 0x...)
-  amount: number;     // Số tiền muốn chuyển (phải > 0)
-  fee?: number;       // Phí trả cho validator tạo block (mặc định = 0 nếu không truyền)
-  nonce: number;      // Số thứ tự giao dịch của người gửi (0, 1, 2, ...) để chống gửi lặp (replay)
+  amount: number;     // Số tiền chuyển (phải > 0)
+  fee?: number;       // Phí trả cho validator tạo block (mặc định = 0)
+  nonce: number;      // Số thứ tự giao dịch của người gửi (0, 1, 2, ...) để chống gửi lặp
   timestamp?: number; // Thời điểm tạo giao dịch (ms); mặc định lấy Date.now()
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   TẠO MỘT GIAO DỊCH — chạy TẠI MÁY NGƯỜI DÙNG (CLI) gồm 4 bước
-   ═══════════════════════════════════════════════════════════════════════════
-   Chú ý quan trọng: `input.privateKey` chỉ được dùng ở Bước 1 & Bước 3 rồi bỏ đi,
-   tuyệt đối KHÔNG nằm trong object `tx` gửi lên mạng! */
+/**
+ * TÁC DỤNG: Đóng gói và KÝ một giao dịch hoàn chỉnh ngay tại máy người dùng (4 bước).
+ * Ý NGHĨA:
+ * • Không cho người dùng tự gõ `from` mà tự suy ra từ `privateKey` → tránh gõ nhầm sang ví người khác.
+ * • `input.privateKey` chỉ dùng xong rồi bỏ tại máy, tuyệt đối KHÔNG nằm trong gói `tx` gửi lên mạng.
+ */
 export function createTransaction(input: CreateTxInput): Transaction {
-  // Bước 1: Từ khoá riêng tự suy ra khoá công khai và địa chỉ ví người gửi (`from`).
-  //         Người dùng không cần tự gõ `from`, tránh gõ nhầm sang ví người khác.
+  // Bước 1: Từ khoá riêng tự suy ra khoá công khai và địa chỉ người gửi (`from`)
   const { publicKey, address } = keyPairFromSeed(input.privateKey);
 
-  // Bước 2: Lắp ráp gói giao dịch gồm 7 trường nội dung; tạm để `signature` và `hash` rỗng
+  // Bước 2: Điền 7 trường nội dung, tạm để trống `signature` và `hash`
   const tx: Transaction = {
     from: address,
     to: input.to,
     amount: input.amount,
-    fee: input.fee ?? 0,                 // toán tử `??`: nếu input.fee là undefined/null thì lấy 0
+    fee: input.fee ?? 0,
     nonce: input.nonce,
     timestamp: input.timestamp ?? Date.now(),
     publicKey,
@@ -77,59 +75,48 @@ export function createTransaction(input: CreateTxInput): Transaction {
     hash: '',
   };
 
-  // Bước 3: KÝ lên chuỗi nội dung chuẩn hoá bằng khoá riêng Ed25519
-  //         → Bằng chứng toán học: "chính chủ ví `from` đã đồng ý chuyển đúng số tiền này".
+  // Bước 3: KÝ lên nội dung chuẩn hoá bằng khoá riêng → bằng chứng chính chủ đồng ý chuyển tiền
   tx.signature = signMessage(txPayload(tx), input.privateKey);
 
-  // Bước 4: Băm SHA-256 nội dung để gắn mã định danh (`tx.hash`).
-  //         Mã này sau đó được Mempool dùng làm khoá chống trùng, và cây Merkle dùng để gom vào block.
+  // Bước 4: Băm SHA-256 nội dung để gắn mã định danh (`tx.hash`)
   tx.hash = hashTransaction(tx);
 
   return tx;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   KIỂM TRA GIAO DỊCH — 7 lớp bảo vệ TĨNH (không cần đụng vào sổ số dư)
-   ═══════════════════════════════════════════════════════════════════════════
-   • Được gọi ở 3 chỗ trong toàn hệ thống:
-     1. `wallet/mempool.ts › add()`       (TV2): lọc ngay khi giao dịch mới tới phòng chờ.
-     2. `wallet/state.ts › applyTransaction()` (TV2): kiểm lại trước khi thực sự trừ/cộng tiền.
-     3. `core/blockchain.ts › verifyChain()`   (TV1): kiểm lại toàn lịch sử (bắt lỗi khi demo `tamper`).
-   • Không kiểm tra số dư hay nonce đã dùng chưa ở đây — 2 việc đó phụ thuộc vào
-     trạng thái hiện tại của sổ cái nên nằm ở `state.ts` và `mempool.ts`.
-   • Quy ước trả về: `null` = HỢP LỆ; `string` = lý do từ chối. */
+/**
+ * TÁC DỤNG: Kiểm tra tính hợp lệ TĨNH của một giao dịch qua 7 lớp bảo vệ (trả `null` = hợp lệ, `string` = lý do lỗi).
+ * Ý NGHĨA:
+ * • Tách riêng kiểm tra "tĩnh" (cấu trúc, hash, chữ ký) khỏi kiểm tra "động" (số dư, nonce hiện tại trong `state.ts`)
+ *   vì khi chạy `verify` duyệt lại block cũ trong quá khứ, số dư hiện tại đã đổi rồi nhưng chữ ký & hash của giao dịch
+ *   cũ thì vĩnh viễn vẫn phải khớp — nhờ tách riêng nên dùng chung được ở cả Mempool, WorldState lẫn Verify!
+ */
 export function validateTransaction(tx: Transaction): string | null {
   if (!tx || typeof tx !== 'object') return 'Giao dịch rỗng';
 
-  // ① Số tiền phải là số hữu hạn (chặn NaN / Infinity) và > 0
-  //    → Chặn trò gian lận "chuyển -100 đồng" để tự cộng thêm tiền vào ví mình!
+  // ① Chặn số tiền âm / bằng 0 / NaN (chặn trò chuyển -100 để tự cộng tiền)
   if (!Number.isFinite(tx.amount) || tx.amount <= 0) return 'Số tiền phải lớn hơn 0';
 
-  // ② Phí phải hữu hạn và không âm (cho phép phí = 0)
+  // ② Chặn phí âm (cho phép phí = 0)
   if (!Number.isFinite(tx.fee) || tx.fee < 0) return 'Phí không hợp lệ';
 
-  // ③ Nonce phải là số nguyên >= 0 (chặn nonce âm hoặc số thập phân như 1.5)
+  // ③ Nonce phải là số nguyên >= 0
   if (!Number.isInteger(tx.nonce) || tx.nonce < 0) return 'Nonce không hợp lệ';
 
-  // ④ Địa chỉ người nhận phải là chuỗi bắt đầu bằng "0x" (`?.` tránh lỗi crash nếu tx.to undefined)
+  // ④ Địa chỉ nhận phải bắt đầu bằng "0x"
   if (!tx.to?.startsWith('0x')) return 'Địa chỉ nhận không hợp lệ';
 
-  // ⑤ CHỐNG MẠO DANH: tự tính lại địa chỉ từ `tx.publicKey` rồi so với `tx.from`.
-  //    Tình huống chặn được: Eve muốn trộm tiền Alice nên ghi `from = ví Alice`,
-  //    nhưng gắn `publicKey = của Eve` rồi ký bằng `privateKey của Eve`.
-  //    Chữ ký ở bước ⑦ sẽ khớp với publicKey của Eve, NHƯNG bước ⑤ bắt chết vì
-  //    `addressFromPublicKey(eve.publicKey) !== alice.address`!
+  // ⑤ CHỐNG MẠO DANH: tự tính lại địa chỉ từ `tx.publicKey` phải khớp `tx.from`
+  //    (chặn Eve ghi `from = ví Alice` nhưng gắn `publicKey` của Eve để tự ký)
   if (tx.from !== addressFromPublicKey(tx.publicKey)) return 'Địa chỉ gửi không khớp khoá công khai';
 
-  // ⑥ CHỐNG SỬA NỘI DUNG GIỮ NGUYÊN MÃ: tính lại SHA-256(nội dung) so với `tx.hash`.
-  //    Đây chính là dòng báo lỗi khi TV1 chạy màn demo `tamper 1` (đổi amount thành 999999
-  //    nhưng giữ nguyên hash cũ) rồi chạy `verify`.
+  // ⑥ CHỐNG SỬA DỮ LIỆU GIỮ HASH CŨ: băm lại nội dung phải khớp `tx.hash`
+  //    (đây là dòng bắt lỗi khi chạy demo `tamper 1` sửa số tiền thành 999999)
   if (tx.hash !== hashTransaction(tx)) return 'Hash giao dịch không khớp nội dung';
 
-  // ⑦ CHỐNG GIẢ MẠO CHỮ KÝ: dùng `tx.publicKey` xác minh `tx.signature` trên đúng `txPayload(tx)`.
-  //    Ngay cả khi kẻ xấu sửa `amount` VÀ tự tính lại `tx.hash` mới cho qua bước ⑥,
-  //    nó vẫn KHÔNG có khoá riêng của người gửi để ký lại → chết chắc ở bước ⑦!
+  // ⑦ CHỐNG GIẢ MẠO CHỮ KÝ: chữ ký Ed25519 phải khớp đúng nội dung và `publicKey`
+  //    (dù kẻ xấu sửa số tiền rồi tính lại hash mới vẫn không có khoá riêng để ký lại)
   if (!verifySignature(txPayload(tx), tx.signature, tx.publicKey)) return 'Chữ ký số không hợp lệ';
 
-  return null; // Vượt qua đủ 7 lớp → giao dịch hợp lệ về mặt cấu trúc & chữ ký
+  return null;
 }
