@@ -187,7 +187,7 @@ export class ConsensusEngine {
     this.record('VÀO VÒNG', `Bắt đầu block #${this.height} vòng ${round} — leader là ${leader.id}${laMinh ? ' (chính tôi)' : ''}`);
 
     // Chỉ bấm giờ khi thật sự có việc để làm (có giao dịch chờ), tránh việc
-    // mạng rảnh rỗi mà cứ đổi vòng liên tục cho rối log lúc demo.
+    // mạng rảnh rỗi mà cứ đổi vòng liên tục.
     if (this.hasWorkToDo()) this.armRoundTimer();
 
     if (laMinh) this.scheduleProposal(this.config.proposeDelayMs);
