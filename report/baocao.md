@@ -764,18 +764,18 @@ Trang **Khối** (Hình 13) cho xem chi tiết từng block: các mã băm trong
 
 # VI. PHÂN CÔNG CÔNG VIỆC
 
-Hai phần cốt lõi của đề tài là **đồng thuận** (đúng yêu cầu "cơ chế voting đồng thuận") và **sổ cái nghiệp vụ** (quy tắc thanh toán liên ngân hàng). Hai phần này do nhóm trưởng và Nguyễn Hải Ninh đảm nhận. Hai thành viên còn lại phụ trách các phần nền tảng và vận hành bao quanh. Mỗi thành viên chịu trách nhiệm trọn vẹn một nhóm file và bộ kiểm thử tương ứng. Số dòng tính cả chú thích.
+Hai phần cốt lõi của đề tài là **đồng thuận** (đúng yêu cầu "cơ chế voting đồng thuận") và **sổ cái nghiệp vụ** (quy tắc thanh toán liên ngân hàng). Hai phần này do nhóm trưởng và Nguyễn Hải Ninh đảm nhận. Hai thành viên còn lại phụ trách các phần nền tảng và vận hành bao quanh. Mỗi thành viên chịu trách nhiệm trọn vẹn một nhóm file và bộ kiểm thử tương ứng.
 
 Table: Bảng 18. Phân công nhiệm vụ
 
-| Thành viên | Nhiệm vụ | File phụ trách | Dòng | Kiểm thử |
-|----|------|---------|:-:|:-:|
-| **Nguyễn Hồng Phúc** (Nhóm trưởng) | Đồng thuận Tendermint và chuỗi khối: bộ máy đồng thuận có khoá, phiếu, đề xuất, bộ ký chống ký đôi; kiểm tra và chốt block, lưu trữ SQLite, kiểm toán; lắp ráp node, đồng bộ, P2P có xác thực | consensus/engine.ts, vote.ts, proposal.ts, signer.ts; core/blockchain.ts, storage.ts; network/node.ts, p2p.ts, auth.ts, local.ts | ~2.040 | 24 |
-| **Nguyễn Hải Ninh** | Sổ cái nghiệp vụ: khoá, ví mã hoá, số tiền, giao dịch, phát hành, chuyển tiền, PvP, quản trị, mempool; genesis; CLI | ledger/\*, config/genesis.ts, cli/index.ts | ~1.900 | 30 |
-| **Nguyễn Hữu Quân** | Cấu trúc dữ liệu nền: kiểu dữ liệu, JSON chuẩn hoá và SHA-256, cây Merkle, định dạng block, công thức tập validator | types.ts, core/hash.ts, merkle.ts, block.ts, consensus/validatorSet.ts | ~670 | 4 |
-| **Trần Văn Hồng Quân** | Vận hành và giao diện: REST API, cấu hình node, sinh mạng mới, khởi động node, demo, giao diện web, Docker, script | network/api.ts, config/config.ts, testnet.ts, main.ts, demo.ts, web/\*, Dockerfile, scripts/ | ~1.910 | 8 |
+| Thành viên | Nhiệm vụ | File phụ trách | Kiểm thử |
+|----|------|---------|:-:|
+| **Nguyễn Hồng Phúc** (Nhóm trưởng) | Đồng thuận Tendermint và chuỗi khối: bộ máy đồng thuận có khoá, phiếu, đề xuất, bộ ký chống ký đôi; kiểm tra và chốt block, lưu trữ SQLite, kiểm toán; lắp ráp node, đồng bộ, P2P có xác thực | consensus/engine.ts, vote.ts, proposal.ts, signer.ts; core/blockchain.ts, storage.ts; network/node.ts, p2p.ts, auth.ts, local.ts | 24 |
+| **Nguyễn Hải Ninh** | Sổ cái nghiệp vụ: khoá, ví mã hoá, số tiền, giao dịch, phát hành, chuyển tiền, PvP, quản trị, mempool; genesis; CLI | ledger/\*, config/genesis.ts, cli/index.ts | 30 |
+| **Nguyễn Hữu Quân** | Cấu trúc dữ liệu nền: kiểu dữ liệu, JSON chuẩn hoá và SHA-256, cây Merkle, định dạng block, công thức tập validator | types.ts, core/hash.ts, merkle.ts, block.ts, consensus/validatorSet.ts | 4 |
+| **Trần Văn Hồng Quân** | Vận hành và giao diện: REST API, cấu hình node, sinh mạng mới, khởi động node, demo, giao diện web, Docker, script | network/api.ts, config/config.ts, testnet.ts, main.ts, demo.ts, web/\*, Dockerfile, scripts/ | 8 |
 
-Phần của Trần Văn Hồng Quân nhiều dòng chủ yếu do giao diện web (khoảng 1.030 dòng HTML, CSS, JavaScript). Báo cáo do cả nhóm cùng viết; mỗi thành viên viết phần thiết kế tương ứng với phần mình phụ trách.
+Báo cáo do cả nhóm cùng viết; mỗi thành viên viết phần thiết kế tương ứng với phần mình phụ trách.
 
 ## 1. Nguyễn Hồng Phúc — Đồng thuận và chuỗi khối
 

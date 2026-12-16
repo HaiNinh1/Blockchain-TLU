@@ -12,14 +12,12 @@ có kiểm thử riêng và một đoạn trình bày. **Ai cũng phải nắm P
 
 ## Bảng tổng
 
-| | Người | Chủ đề | File phụ trách | Dòng | Kiểm thử | Trình bày |
-|---|---|---|---|---|---|---|
-| **TV1** | **Nguyễn Hồng Phúc** (nhóm trưởng) | ★ **Đồng thuận Tendermint và chuỗi khối** | `consensus/engine.ts`, `vote.ts`, `proposal.ts`, `signer.ts`; `core/blockchain.ts`, `storage.ts`; `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts` | ~2.040 | `consensus.test.ts` (12), `core.test.ts` (12) | Mở đầu; hai vòng phiếu, khoá block, tắt leader, khởi động lại và đồng bộ |
-| **TV2** | **Nguyễn Hải Ninh** | ★ **Sổ cái nghiệp vụ, ví, CLI** | `ledger/*` (keys, keystore, amount, transaction, state, mempool), `config/genesis.ts`, `cli/index.ts` | ~1.900 | `ledger.test.ts` (30) | Phát hành, chuyển tiền, `paymentId`, PvP |
-| **TV3** | **Nguyễn Hữu Quân** | Cấu trúc dữ liệu nền | `types.ts`, `core/hash.ts`, `merkle.ts`, `block.ts`, `consensus/validatorSet.ts` | ~670 | `structures.test.ts` (4) | Block trông thế nào; sửa trộm → kiểm toán phát hiện |
-| **TV4** | **Trần Văn Hồng Quân** | Vận hành và giao diện | `network/api.ts`, `config/config.ts`, `testnet.ts`, `main.ts`, `demo.ts`, `web/*`, `Dockerfile`, `scripts/` | ~1.910 | `network.test.ts` (8) | Giao diện web, Docker, kết luận |
-
-Phần của TV4 nhiều dòng chủ yếu do giao diện web (~1.030 dòng HTML/CSS/JS), nhưng ít thuật toán.
+| | Người | Chủ đề | File phụ trách | Kiểm thử | Trình bày |
+|---|---|---|---|---|---|
+| **TV1** | **Nguyễn Hồng Phúc** (nhóm trưởng) | ★ **Đồng thuận Tendermint và chuỗi khối** | `consensus/engine.ts`, `vote.ts`, `proposal.ts`, `signer.ts`; `core/blockchain.ts`, `storage.ts`; `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts` | `consensus.test.ts` (12), `core.test.ts` (12) | Mở đầu; hai vòng phiếu, khoá block, tắt leader, khởi động lại và đồng bộ |
+| **TV2** | **Nguyễn Hải Ninh** | ★ **Sổ cái nghiệp vụ, ví, CLI** | `ledger/*` (keys, keystore, amount, transaction, state, mempool), `config/genesis.ts`, `cli/index.ts` | `ledger.test.ts` (30) | Phát hành, chuyển tiền, `paymentId`, PvP |
+| **TV3** | **Nguyễn Hữu Quân** | Cấu trúc dữ liệu nền | `types.ts`, `core/hash.ts`, `merkle.ts`, `block.ts`, `consensus/validatorSet.ts` | `structures.test.ts` (4) | Block trông thế nào; sửa trộm → kiểm toán phát hiện |
+| **TV4** | **Trần Văn Hồng Quân** | Vận hành và giao diện | `network/api.ts`, `config/config.ts`, `testnet.ts`, `main.ts`, `demo.ts`, `web/*`, `Dockerfile`, `scripts/` | `network.test.ts` (8) | Giao diện web, Docker, kết luận |
 
 ### Độ khó từng phần
 
