@@ -1,10 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · CORE]  hash.ts — Băm dữ liệu
+   [THÀNH VIÊN 3 · CẤU TRÚC DỮ LIỆU]  hash.ts — Băm dữ liệu
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Biến dữ liệu bất kỳ thành một chuỗi 64 ký tự cố định
                        (SHA-256) — "vân tay" của dữ liệu.
-   • Ai gọi file này?  core/merkle.ts, core/block.ts, wallet/keys.ts,
-                       wallet/transaction.ts, consensus/vote.ts
+   • Ai gọi file này?  core/merkle.ts, core/block.ts, ledger/*, consensus/*,
+                       network/auth.ts
    • File này gọi ai?  Thư viện crypto có sẵn của Node.js
 
    💡 TÍNH CHẤT CỦA HÀM BĂM (cần thuộc để trả lời thầy):
@@ -35,6 +35,7 @@ export function canonicalize(value: unknown): string {
   // Object: sắp xếp key theo alphabet rồi mới nối lại
   const obj = value as Record<string, unknown>;
   const body = Object.keys(obj)
+    .filter((key) => obj[key] !== undefined) // bỏ trường undefined (giống JSON.stringify)
     .sort()
     .map((key) => `${JSON.stringify(key)}:${canonicalize(obj[key])}`)
     .join(',');

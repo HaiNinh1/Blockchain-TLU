@@ -1,143 +1,255 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 4 · MẠNG]  api.ts — REST API của một node
+   [THÀNH VIÊN 4 · VẬN HÀNH]  api.ts — REST API của một node
    ───────────────────────────────────────────────────────────────────────────
-   • File này làm gì?  Mở cổng HTTP để người dùng gửi giao dịch và quan sát,
-                       đồng thời làm hòm thư nhận bản tin từ các node khác.
-   • Ai gọi file này?  src/main.ts
-   • File này gọi ai?  network/node.ts (mọi việc thật đều do node xử lý)
-
-   Hai nhóm địa chỉ:
-     • /p2p/*        → dành cho NODE nói chuyện với nhau (máy đọc)
-     • còn lại       → dành cho NGƯỜI DÙNG / CLI / trình duyệt (người đọc)
+   • File này làm gì?  Mở cổng HTTP với 3 nhóm đường dẫn:
+        1. API cho ngân hàng / hệ thống lõi / CLI / giao diện web
+           (đọc dữ liệu, gửi giao dịch đã ký, tra trạng thái lệnh thanh toán,
+           nhận sự kiện block mới theo thời gian thực qua /events)
+        2. /p2p/*  — kênh nội bộ giữa các node, BẮT BUỘC có chữ ký node (auth.ts)
+        3. /ui/    — giao diện web (thư mục web/)
+   • Ai gọi file này?  main.ts, tests/
+   • File này gọi ai?  network/node.ts, network/auth.ts, express
    ═══════════════════════════════════════════════════════════════════════════ */
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { existsSync } from 'node:fs';
 import type { Server } from 'node:http';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ApiConfig } from '../config/config.js';
+import { DEFAULT_API } from '../config/config.js';
+import { verifyMerkleProof } from '../core/merkle.js';
+import type { Block, Transaction } from '../types.js';
+import { verifyRequest } from './auth.js';
 import type { BlockchainNode } from './node.js';
-import type { Transaction } from '../types.js';
 
-export function createApi(node: BlockchainNode) {
+type RawRequest = Request & { rawBody?: string; nodeId?: string };
+
+/** Tìm thư mục web/ (chạy bằng tsx từ src/ hoặc bản build trong dist/) */
+function findWebDir(): string | undefined {
+  const here = dirname(fileURLToPath(import.meta.url));
+  return [join(here, '../../web'), join(here, '../../../web')].find((p) => existsSync(join(p, 'index.html')));
+}
+
+/** Tóm tắt block cho danh sách */
+export function blockSummary(b: Block) {
+  return {
+    height: b.header.height,
+    hash: b.hash,
+    prevHash: b.header.prevHash,
+    timestamp: b.header.timestamp,
+    proposer: b.header.proposer,
+    round: b.header.round,
+    txCount: b.transactions.length,
+    commitVotes: b.commitVotes.length,
+    stateRoot: b.header.stateRoot,
+  };
+}
+
+export function createApi(node: BlockchainNode, apiCfg: Partial<ApiConfig> = {}) {
+  const cfg: ApiConfig = { ...DEFAULT_API, ...apiCfg };
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.disable('x-powered-by');
+  app.use(
+    express.json({
+      limit: '4mb',
+      verify: (req, _res, buf) => {
+        (req as RawRequest).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
 
-  /* ─────────────────────── NHÓM 1: DÀNH CHO NGƯỜI DÙNG ─────────────────── */
-  app.get('/', (_req, res) => {
+  const chain = node.chain;
+  const state = () => chain.worldState;
+
+  /* ── Xác thực ─────────────────────────────────────────────────────────── */
+  const requireToken = (req: Request, res: Response, next: NextFunction) => {
+    if (cfg.tokens.length === 0) return next();
+    const header = req.headers.authorization ?? '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : String(req.query.token ?? '');
+    if (cfg.tokens.includes(token)) return next();
+    res.status(401).json({ error: 'Cần token truy cập (Authorization: Bearer …)' });
+  };
+
+  const requireNode = (req: Request, res: Response, next: NextFunction) => {
+    const r = req as RawRequest;
+    const result = verifyRequest(req.headers, req.method, req.originalUrl, r.rawBody ?? '', (id) => node.nodePublicKey(id));
+    if (!result.ok) return void res.status(401).json({ error: result.error });
+    r.nodeId = result.nodeId;
+    next();
+  };
+
+  /* ── Giới hạn tần suất gửi giao dịch (theo IP, cửa sổ 1 phút) ──────────── */
+  const hits = new Map<string, { n: number; reset: number }>();
+  const rateLimit = (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip ?? 'unknown';
+    const now = Date.now();
+    const h = hits.get(ip);
+    if (!h || h.reset < now) hits.set(ip, { n: 1, reset: now + 60_000 });
+    else if (++h.n > cfg.txRateLimitPerMinute) return void res.status(429).json({ error: 'Gửi quá nhiều giao dịch, thử lại sau' });
+    next();
+  };
+
+  /* ═════════════════════════════════════════════════════════════════════════
+     NHÓM 3 — GIAO DIỆN WEB
+     ═════════════════════════════════════════════════════════════════════════ */
+  const webDir = findWebDir();
+  if (webDir) app.use('/ui', express.static(webDir));
+  app.get('/', (_req, res) => res.redirect('/ui/'));
+  app.get('/health', (_req, res) => res.json({ ok: true, nodeId: node.nodeId, height: chain.height }));
+
+  /* ═════════════════════════════════════════════════════════════════════════
+     NHÓM 2 — KÊNH NỘI BỘ GIỮA CÁC NODE (có chữ ký)
+     ═════════════════════════════════════════════════════════════════════════ */
+  app.post('/p2p/message', requireNode, (req, res) => {
+    node.handleMessage(req.body, (req as RawRequest).nodeId);
+    res.json({ ok: true });
+  });
+  app.get('/p2p/status', requireNode, (_req, res) => res.json(node.peerStatus()));
+  app.get('/p2p/blocks', requireNode, (req, res) => {
+    const from = Math.max(0, Number(req.query.from ?? 0) || 0);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 100) || 100));
+    res.json(node.peerBlocks(from, limit));
+  });
+
+  /* ═════════════════════════════════════════════════════════════════════════
+     NHÓM 1 — API CHO NGÂN HÀNG / CLI / GIAO DIỆN
+     ═════════════════════════════════════════════════════════════════════════ */
+  const api = express.Router();
+  api.use(requireToken);
+
+  api.get('/status', (_req, res) => res.json(node.status()));
+
+  /** Trạng thái của tất cả validator (node này hỏi hộ — giao diện không cần gọi từng node) */
+  api.get('/network', async (_req, res) => {
+    const self = node.peerStatus();
+    const peers = await Promise.all(node.transport.peers().map(async (id) => ({ id, status: await node.transport.status(id) })));
     res.json({
-      validator: node.self.id,
-      ten: node.self.name,
-      diaChi: node.self.address,
-      endpoints: ['/status', '/chain', '/blocks/:height', '/mempool', '/consensus', '/validators', '/balances', '/balance/:address', '/verify', '/tx (POST)', '/demo/tamper/:height (POST)'],
+      self: node.nodeId,
+      nodes: [
+        { id: self.id, online: true, height: self.height, latestHash: self.latestHash },
+        ...peers.map((p) => ({ id: p.id, online: !!p.status, height: p.status?.height ?? null, latestHash: p.status?.latestHash ?? null })),
+      ],
     });
   });
 
-  app.get('/status', (_req, res) => {
-    const consensus = node.engine.getState();
-    res.json({
-      validator: node.self.id,
-      height: node.chain.height,
-      latestHash: node.chain.latestHash,
-      mempool: node.mempool.size(),
-      tongGiaoDich: node.chain.totalTransactions,
-      dongThuan: { round: consensus.round, phase: consensus.phase, leader: consensus.leader },
-      peerMatKetNoi: [...node.network.unreachable],
-      uptimeGiay: Math.round((Date.now() - node.startedAt) / 1000),
-    });
+  api.get('/consensus', (_req, res) => res.json(node.engine.getState()));
+
+  api.get('/validators', (_req, res) => {
+    const vs = chain.validatorSet;
+    res.json({ count: vs.size, quorum: vs.quorum, faultTolerance: vs.faultTolerance, validators: vs.validators, observers: state().getObservers() });
   });
 
-  app.get('/chain', (_req, res) => {
-    res.json({
-      height: node.chain.height,
-      soBlock: node.chain.height + 1,
-      blocks: node.chain.getBlocks().map((b) => ({
-        height: b.header.height,
-        hash: b.hash,
-        prevHash: b.header.prevHash,
-        merkleRoot: b.header.merkleRoot,
-        proposer: b.header.proposer,
-        round: b.header.round,
-        timestamp: b.header.timestamp,
-        soGiaoDich: b.transactions.length,
-        soPhieuCommit: b.commitVotes.length,
-      })),
-    });
+  api.get('/blocks', (req, res) => {
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 20) || 20));
+    const before = req.query.before !== undefined ? Number(req.query.before) : chain.height + 1;
+    const from = Math.max(0, before - limit);
+    const blocks = chain.getBlocks(from, before - from).reverse();
+    res.json({ height: chain.height, blocks: blocks.map(blockSummary) });
   });
 
-  app.get('/blocks/:height', (req, res) => {
-    const block = node.chain.getBlock(Number(req.params.height));
-    if (!block) return res.status(404).json({ error: 'Khong tim thay block' });
+  api.get('/blocks/:height', (req, res) => {
+    const h = req.params.height === 'latest' ? chain.height : Number(req.params.height);
+    const block = Number.isInteger(h) ? chain.getBlock(h) : undefined;
+    if (!block) return void res.status(404).json({ error: 'Không tìm thấy block' });
     res.json(block);
   });
 
-  app.get('/mempool', (_req, res) => {
-    res.json({ soLuong: node.mempool.size(), giaoDich: node.mempool.list() });
+  api.get('/txs', (req, res) => {
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 50) || 50));
+    const address = typeof req.query.address === 'string' ? req.query.address : undefined;
+    res.json({ txs: address ? chain.history(address, limit) : chain.recentTransactions(limit) });
   });
 
-  app.get('/consensus', (_req, res) => res.json(node.engine.getState()));
+  /** Tra một giao dịch: đã chốt (kèm bằng chứng Merkle) / đang chờ / bị loại */
+  api.get('/txs/:hash', (req, res) => {
+    const found = chain.findTx(req.params.hash);
+    if (found) {
+      return void res.json({ status: 'committed', ...found, proofValid: verifyMerkleProof(found.tx.hash, found.proof, found.txRoot) });
+    }
+    const pending = node.mempool.list().find((t) => t.hash === req.params.hash);
+    if (pending) return void res.json({ status: 'pending', tx: pending });
+    const rejected = node.mempool.rejection(req.params.hash);
+    if (rejected) return void res.json({ status: 'rejected', reason: rejected.reason, at: rejected.at });
+    res.status(404).json({ status: 'unknown', error: 'Không tìm thấy giao dịch' });
+  });
 
-  app.get('/validators', (_req, res) => {
+  /** Tra lệnh thanh toán theo (người gửi, paymentId) — dùng cho đối soát với hệ thống lõi */
+  api.get('/payments/:from/:paymentId', (req, res) => {
+    const { from, paymentId } = req.params;
+    const hash = state().paymentTx(from, paymentId);
+    if (hash) {
+      const f = chain.findTx(hash);
+      return void res.json({ status: 'committed', hash, height: f?.height, timestamp: f?.timestamp });
+    }
+    const pending = node.mempool.list().find((t) => t.type === 'transfer' && t.from === from && t.payload.paymentId === paymentId);
+    if (pending) return void res.json({ status: 'pending', hash: pending.hash });
+    res.status(404).json({ status: 'unknown' });
+  });
+
+  api.get('/accounts/:address', (req, res) => {
+    const a = req.params.address;
     res.json({
-      soLuong: node.validators.size,
-      quorum: node.validators.quorum,
-      chiuLoiToiDa: node.validators.faultTolerance,
-      leaderHienTai: node.validators.leaderFor(node.engine.height, node.engine.round).id,
-      danhSach: node.validators.validators,
+      address: a,
+      member: state().getMember(a) ?? null,
+      validator: state().validatorByAddress(a)?.id ?? null,
+      nonce: state().getNonce(a),
+      nextNonce: node.mempool.nextNonce(a),
+      balances: state().getBalances(a),
     });
   });
 
-  app.get('/balances', (_req, res) => res.json(node.state.snapshot()));
-
-  app.get('/balance/:address', (req, res) => {
-    const account = node.state.getAccount(req.params.address);
-    res.json({ address: req.params.address, ...account });
+  api.get('/members', (_req, res) => {
+    res.json({ members: state().listMembers().map((m) => ({ ...m, balances: state().getBalances(m.address) })) });
   });
 
-  app.get('/verify', (_req, res) => res.json(node.chain.verifyChain()));
-
-  app.get('/tx/:hash', (req, res) => {
-    const found = node.chain.findTransaction(req.params.hash);
-    if (!found) return res.status(404).json({ error: 'Khong tim thay giao dich trong chuoi' });
-    res.json(found);
+  api.get('/currencies', (_req, res) => {
+    const escrow = state().escrowed();
+    res.json({ currencies: state().listCurrencies().map((c) => ({ ...c, escrowed: escrow[c.code] ?? '0' })) });
   });
 
-  /**
-   * Người dùng gửi giao dịch ĐÃ KÝ lên mạng.
-   * Node chỉ nhận chữ ký + khoá công khai — đủ để kiểm chứng, KHÔNG đủ để giả mạo.
-   */
-  app.post('/tx', (req, res) => {
+  api.get('/offers', (_req, res) => res.json({ offers: state().listOffers() }));
+  api.get('/proposals', (_req, res) => res.json({ quorum: state().govQuorum(), proposals: state().listProposals() }));
+  api.get('/mempool', (_req, res) => res.json({ size: node.mempool.size(), txs: node.mempool.list() }));
+  api.get('/verify', (_req, res) => res.json(chain.verifyChain()));
+
+  api.post('/tx', rateLimit, (req, res) => {
     const tx = req.body as Transaction;
     const error = node.submitTransaction(tx);
-    if (error) return res.status(400).json({ ok: false, error });
-    res.json({ ok: true, hash: tx.hash, ghiChu: 'Giao dich da vao mempool, doi duoc bo phieu vao block' });
+    if (error) return void res.status(400).json({ ok: false, error });
+    res.json({ ok: true, hash: tx.hash, status: 'pending' });
   });
 
-  /**
-   * ⚠ CHỈ ĐỂ DEMO: giả làm kẻ xấu sửa trộm block cũ trên node NÀY.
-   * Sau đó gọi GET /verify sẽ thấy hệ thống báo lỗi. Tắt bật lại node là hết.
-   */
-  app.post('/demo/tamper/:height', (req, res) => {
-    const error = node.chain.tamperForDemo(Number(req.params.height));
-    if (error) return res.status(400).json({ ok: false, error });
-    res.json({ ok: true, ghiChu: `Da sua so tien giao dich dau tien cua block #${req.params.height} thanh 999999` });
+  /** Sự kiện thời gian thực (Server-Sent Events): mỗi block mới đẩy về ngay */
+  api.get('/events', (req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+    res.write(`event: hello\ndata: ${JSON.stringify({ height: chain.height })}\n\n`);
+    const onBlock = (b: Block) => {
+      res.write(`event: block\ndata: ${JSON.stringify({ ...blockSummary(b), txs: b.transactions.map((t) => ({ hash: t.hash, type: t.type, from: t.from })) })}\n\n`);
+    };
+    chain.on('block', onBlock);
+    const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
+    req.on('close', () => {
+      chain.off('block', onBlock);
+      clearInterval(ping);
+    });
   });
 
-  /* ─────────────────────── NHÓM 2: DÀNH CHO CÁC NODE ───────────────────── */
+  if (cfg.enableDemo) {
+    api.post('/demo/tamper/:height', (req, res) => {
+      const error = chain.tamperForDemo(Number(req.params.height));
+      if (error) return void res.status(400).json({ ok: false, error });
+      res.json({ ok: true, note: `Đã sửa trộm số tiền trong block #${req.params.height} ngay trong file dữ liệu của node ${node.nodeId}. Chạy verify để xem.` });
+    });
+  }
 
-  // Hòm thư nhận bản tin (block đề xuất / lá phiếu / giao dịch) từ node khác
-  app.post('/p2p/message', (req, res) => {
-    node.handleMessage(req.body);
-    res.json({ ok: true });
-  });
-
-  // Node khác tải block về khi đồng bộ
-  app.get('/p2p/blocks', (req, res) => {
-    const from = Number(req.query.from ?? 0);
-    res.json(node.chain.getBlocks(Number.isFinite(from) ? from : 0));
-  });
-
+  app.use(api);
+  app.use((_req, res) => res.status(404).json({ error: 'Không có đường dẫn này' }));
   return app;
 }
 
-export function startApi(node: BlockchainNode): Server {
-  return createApi(node).listen(node.self.port, () => {
-    console.log(`  -> API: http://127.0.0.1:${node.self.port}`);
+export function startApi(node: BlockchainNode, host: string, port: number, apiCfg: Partial<ApiConfig> = {}): Promise<Server> {
+  return new Promise((resolve, reject) => {
+    const server = createApi(node, apiCfg).listen(port, host, () => resolve(server));
+    server.once('error', reject);
   });
 }

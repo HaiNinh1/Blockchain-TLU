@@ -1,164 +1,247 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 4 · MẠNG]  node.ts — LẮP GHÉP TẤT CẢ THÀNH MỘT MÁY CHỦ
+   [THÀNH VIÊN 1 · NODE & P2P]  node.ts — Lắp ráp một node hoàn chỉnh
    ───────────────────────────────────────────────────────────────────────────
-   • File này làm gì?  Nối 4 module của 4 thành viên lại thành một node chạy được.
-   • Ai gọi file này?  src/main.ts (khởi động node thật), src/demo.ts,
-                       network/api.ts (đọc dữ liệu)
-   • File này gọi ai?  gọi TẤT CẢ: core, wallet, consensus, p2p
+   • File này làm gì?  Ghép các bộ phận của cả nhóm thành một node:
+                         chuỗi khối + lưu trữ + đồng thuận + P2P (TV1)
+                         sổ cái + hàng đợi (TV2) · block, băm, tập validator (TV3)
+                         API + cấu hình vận hành (TV4)
+                       rồi điều phối: nhận giao dịch, chuyển bản tin vào bộ máy
+                       đồng thuận, đồng bộ chuỗi với peer.
+   • Ai gọi file này?  main.ts, network/api.ts, demo.ts, tests/
+   • File này gọi ai?  core/*, ledger/*, consensus/*, network/p2p.ts
 
-   ┌──────────────── SƠ ĐỒ MỘT NODE ───────────────────────────────────────┐
-   │                                                                        │
-   │   Người dùng ──POST /tx──►  Mempool  ──lấy giao dịch──►  Bộ máy       │
-   │                            (TV2)                        đồng thuận    │
-   │                                                          (TV3)         │
-   │                                                            │           │
-   │                                          block đủ 2/3 phiếu│           │
-   │                                                            ▼           │
-   │                                                       Blockchain       │
-   │                                                          (TV1)         │
-   │                            ▲                               │           │
-   │                            └──── Mạng P2P (TV4) ───────────┘           │
-   │                              phát/nhận bản tin, đồng bộ chuỗi          │
-   └────────────────────────────────────────────────────────────────────────┘
+   💡 HAI VAI TRÒ
+      • validator: có trong tập validator ⇒ bỏ phiếu, đề xuất block.
+      • observer (node quan sát — kiểm toán, giám sát): chỉ tải chuỗi về và tự
+        kiểm chứng từng block, không bỏ phiếu. Vai trò được đọc từ sổ cái nên
+        thay đổi được bằng giao dịch quản trị mà không phải sửa code.
    ═══════════════════════════════════════════════════════════════════════════ */
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Blockchain } from '../core/blockchain.js';
-import { ConsensusEngine, type EngineConfig } from '../consensus/engine.js';
-import { ValidatorSet } from '../consensus/validatorSet.js';
-import { Mempool } from '../wallet/mempool.js';
-import { WorldState } from '../wallet/state.js';
-import { GENESIS_BALANCES, GENESIS_TIMESTAMP, VALIDATORS, type ValidatorSecret } from '../config/genesis.js';
-import type { P2PMessage, Transaction } from '../types.js';
-import { P2PNetwork } from './p2p.js';
+import type { BlockStore } from '../core/storage.js';
+import { ConsensusEngine, type EngineConfig, type LockState } from '../consensus/engine.js';
+import { PrivValidator } from '../consensus/signer.js';
+import type { KeyPair } from '../ledger/keys.js';
+import { Mempool, type MempoolOptions } from '../ledger/mempool.js';
+import type { Block, GenesisDoc, P2PMessage, Transaction } from '../types.js';
+import type { PeerStatus, Transport } from './p2p.js';
+
+export type LogFn = (event: string, message: string, detail?: Record<string, unknown>) => void;
 
 export interface NodeOptions {
-  self: ValidatorSecret;
+  genesis: GenesisDoc;
+  nodeId: string;
+  key: KeyPair;
+  store: BlockStore;
+  /** Transport hoặc hàm tạo transport (khi transport cần biết node) */
+  transport: Transport | ((node: BlockchainNode) => Transport);
   engineConfig?: Partial<EngineConfig>;
+  mempool?: Partial<MempoolOptions>;
+  /** Thư mục lưu trạng thái bộ ký + khoá đồng thuận. Bỏ trống = chỉ trong RAM */
+  dataDir?: string;
   syncIntervalMs?: number;
-  verbose?: boolean;
+  /** Chu kỳ gửi lại giao dịch đang chờ cho peer (bù bản tin rơi) */
+  txRegossipMs?: number;
+  log?: LogFn;
 }
 
 export class BlockchainNode {
-  readonly validators: ValidatorSet;  // TV3 — ai được bỏ phiếu
-  readonly state: WorldState;         // TV2 — sổ số dư
-  readonly chain: Blockchain;         // TV1 — chuỗi khối
-  readonly mempool: Mempool;          // TV2 — phòng chờ giao dịch
-  readonly engine: ConsensusEngine;   // TV3 — bộ máy bỏ phiếu
-  readonly network: P2PNetwork;       // TV4 — liên lạc với node khác
+  readonly nodeId: string;
+  readonly chain: Blockchain;
+  readonly mempool: Mempool;
+  readonly signer: PrivValidator;
+  readonly engine: ConsensusEngine;
+  readonly transport: Transport;
   readonly startedAt = Date.now();
+  private timers: NodeJS.Timeout[] = [];
+  private syncing = false;
+  private syncQueued = false;
+  private readonly log: LogFn;
 
-  private syncTimer?: NodeJS.Timeout;
+  constructor(private readonly opts: NodeOptions) {
+    this.nodeId = opts.nodeId;
+    this.log = opts.log ?? (() => {});
+    this.chain = new Blockchain(opts.genesis, opts.store);
+    this.mempool = new Mempool(
+      {
+        chainId: opts.genesis.chainId,
+        state: () => this.chain.worldState,
+        nextContext: () => ({ height: this.chain.nextHeight, time: Date.now() }),
+      },
+      opts.mempool,
+    );
+    this.signer = new PrivValidator(opts.key, opts.dataDir ? join(opts.dataDir, 'signer-state.json') : undefined);
+    this.transport = typeof opts.transport === 'function' ? opts.transport(this) : opts.transport;
 
-  constructor(private readonly options: NodeOptions) {
-    const { self } = options;
-
-    // Lắp lần lượt theo đúng thứ tự phụ thuộc
-    this.validators = new ValidatorSet(VALIDATORS);
-    this.state = new WorldState(GENESIS_BALANCES);
-    this.chain = new Blockchain(this.state, this.validators, GENESIS_TIMESTAMP);
-    this.mempool = new Mempool(this.state);
-    this.network = new P2PNetwork(this.validators.peersOf(self.id), (e, m, d) => this.log(e, m, d));
-
+    const walFile = opts.dataDir ? join(opts.dataDir, 'consensus-lock.json') : undefined;
     this.engine = new ConsensusEngine({
-      self,
-      privateKey: self.privateKey,
-      validators: this.validators,
+      selfId: opts.nodeId,
+      signer: this.signer,
       chain: this.chain,
       mempool: this.mempool,
-      // Bộ máy đồng thuận không biết gì về HTTP — nó chỉ gọi hàm này khi cần
-      // phát bản tin. Nhờ vậy có thể thay mạng thật bằng mạng giả lập trong test.
-      broadcast: (msg) => this.network.broadcast(msg),
+      broadcast: (msg) => this.transport.broadcast(msg),
       log: (e, m, d) => this.log(e, m, d),
-      config: options.engineConfig,
+      requestSync: () => this.requestSync(),
+      wal: walFile
+        ? {
+            load: () => (existsSync(walFile) ? (JSON.parse(readFileSync(walFile, 'utf8')) as LockState) : undefined),
+            save: (s) => {
+              writeFileSync(`${walFile}.tmp`, JSON.stringify(s));
+              renameSync(`${walFile}.tmp`, walFile);
+            },
+          }
+        : undefined,
+      config: opts.engineConfig,
     });
   }
 
-  get self(): ValidatorSecret {
-    return this.options.self;
+  /** validator / observer / unknown — đọc từ sổ cái hiện tại */
+  get role(): 'validator' | 'observer' | 'unknown' {
+    if (this.chain.validatorSet.has(this.nodeId)) return 'validator';
+    if (this.chain.worldState.getObservers().some((o) => o.id === this.nodeId)) return 'observer';
+    return 'unknown';
   }
 
   start(): void {
     this.engine.start();
-    // Cứ vài giây lại kiểm tra xem mình có bị tụt hậu so với các node khác không
-    this.syncTimer = setInterval(() => void this.syncWithPeers(), this.options.syncIntervalMs ?? 4000);
-    this.log('KHỞI ĐỘNG', `Node ${this.self.id} sẵn sàng ở cổng ${this.self.port} — cần ${this.validators.quorum}/${this.validators.size} phiếu để chốt một block`);
+    this.timers.push(setInterval(() => void this.syncOnce(), this.opts.syncIntervalMs ?? 3000));
+    this.timers.push(setInterval(() => this.regossip(), this.opts.txRegossipMs ?? 5000));
+    void this.syncOnce();
+    this.log(
+      'KHỞI ĐỘNG',
+      `Node ${this.nodeId} (${this.role}) — chuỗi ${this.chain.chainId}, chiều cao ${this.chain.height}, cần ${this.chain.validatorSet.quorum}/${this.chain.validatorSet.size} phiếu để chốt block`,
+    );
   }
 
   stop(): void {
     this.engine.stop();
-    if (this.syncTimer) clearInterval(this.syncTimer);
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
   }
 
-  /* ═══════════════════════════════════════════════════════════════════════
-     NHẬN GIAO DỊCH MỚI (từ người dùng qua POST /tx, hoặc từ node khác)
-     ═══════════════════════════════════════════════════════════════════════ */
+  /** Nhận giao dịch đã ký (từ API hoặc từ peer). Trả về null nếu nhận, hoặc lý do từ chối. */
   submitTransaction(tx: Transaction, gossip = true): string | null {
-    if (this.mempool.has(tx.hash)) return null; // đã có rồi, không lan truyền lại (tránh vòng lặp vô tận)
-
-    const loi = this.mempool.add(tx); // mempool tự kiểm tra chữ ký, nonce, số dư
-    if (loi) return loi;
-
-    this.log('GIAO DỊCH', `Nhận giao dịch ${tx.hash.slice(0, 10)}: ${tx.from.slice(0, 8)}… gửi ${tx.amount} cho ${tx.to.slice(0, 8)}… (phí ${tx.fee}) → vào phòng chờ`);
-
-    if (gossip) this.network.broadcast({ type: 'tx', payload: tx }); // báo cho các node khác
-    this.engine.notifyNewTransaction(); // đánh thức bộ máy đồng thuận
+    if (!tx || typeof tx !== 'object' || typeof tx.hash !== 'string') return 'Giao dịch không hợp lệ';
+    if (this.mempool.has(tx.hash)) return null; // đã có → không lan truyền lại (tránh vòng lặp)
+    const done = this.chain.findTx(tx.hash);
+    if (done) return `Giao dịch đã nằm trong block #${done.height}`;
+    const err = this.mempool.add(tx);
+    if (err) return err;
+    this.log('GIAO DỊCH', `Nhận ${tx.type} ${tx.hash.slice(0, 10)} từ ${tx.from.slice(0, 10)}… → vào hàng đợi (${this.mempool.size()} đang chờ)`);
+    if (gossip) this.transport.broadcast({ type: 'tx', payload: tx });
+    this.engine.notifyNewTransaction();
     return null;
   }
 
-  /** Xử lý bản tin nhận được từ node khác — chỉ có 3 loại */
-  handleMessage(message: P2PMessage): void {
+  /** Điều phối bản tin đẩy từ peer */
+  handleMessage(message: P2PMessage, _from?: string): void {
     switch (message?.type) {
       case 'proposal':
-        this.engine.handleProposal(message.payload); // → pha ② prevote
+        this.engine.handleProposal(message.payload);
         break;
       case 'vote':
-        this.engine.handleVote(message.payload);     // → đếm phiếu, pha ③ ④
+        this.engine.handleVote(message.payload);
         break;
       case 'tx':
-        this.submitTransaction(message.payload, false); // false = đừng lan truyền tiếp
+        this.submitTransaction(message.payload, false);
         break;
       default:
-        this.log('MẠNG', `Nhận bản tin lạ, bỏ qua`, { type: (message as { type?: string })?.type });
+        this.log('MẠNG', 'Nhận bản tin lạ, bỏ qua');
     }
   }
 
-  /* ═══════════════════════════════════════════════════════════════════════
-     ĐỒNG BỘ — cách một node tụt hậu bắt kịp cả mạng
-     ═══════════════════════════════════════════════════════════════════════
-     Tình huống: node vừa khởi động lại, hoặc vừa bị mất mạng một lúc.
+  /** Trả lời peer hỏi trạng thái */
+  peerStatus(): PeerStatus {
+    return { id: this.nodeId, height: this.chain.height, latestHash: this.chain.latestHash };
+  }
 
-     ⭐ ĐIỂM QUAN TRỌNG NHẤT: block tải về KHÔNG được tin ngay. Nó đi qua
-        đúng cửa kiểm tra `chain.addBlock()` như block mới — nghĩa là vẫn
-        phải có đủ ≥ 2/3 chữ ký validator hợp lệ. Node mới KHÔNG CẦN TIN AI. */
-  async syncWithPeers(): Promise<void> {
-    for (const peer of this.network.peerList) {
-      const status = await this.network.fetchStatus(peer);
-      if (!status || status.height <= this.chain.height) continue; // peer này không cao hơn mình
+  /** Trả block cho peer đang đồng bộ */
+  peerBlocks(from: number, limit: number): Block[] {
+    return this.chain.getBlocks(from, Math.min(limit, 100));
+  }
 
-      const blocks = await this.network.fetchBlocks(peer, this.chain.nextHeight);
-      let daThem = 0;
-      for (const block of blocks) {
-        const loi = this.chain.addBlock(block); // ← kiểm tra đầy đủ, kể cả bằng chứng phiếu
-        if (loi) {
-          this.log('ĐỒNG BỘ', `Từ chối block #${block.header?.height} do ${peer.id} gửi: ${loi}`, { loi });
-          break;
+  /** Khoá công khai của một node (validator hoặc quan sát) — để xác thực yêu cầu /p2p */
+  nodePublicKey(id: string): string | undefined {
+    return this.chain.validatorSet.publicKeyOf(id) ?? this.chain.worldState.getObservers().find((o) => o.id === id)?.publicKey;
+  }
+
+  /** Yêu cầu đồng bộ sớm (gom nhiều yêu cầu liên tiếp thành một) */
+  requestSync(): void {
+    if (this.syncing) {
+      this.syncQueued = true;
+      return;
+    }
+    setTimeout(() => void this.syncOnce(), 0);
+  }
+
+  /**
+   * ĐỒNG BỘ KÉO: hỏi chiều cao các peer; ai cao hơn thì tải block theo trang và
+   * đưa TỪNG block qua chain.commitBlock() — kiểm tra đầy đủ như block mới, kể cả
+   * bằng chứng ≥ 2/3 chữ ký. Không cần tin peer nào.
+   */
+  async syncOnce(): Promise<void> {
+    if (this.syncing) return;
+    this.syncing = true;
+    try {
+      for (const peerId of this.transport.peers()) {
+        const status = await this.transport.status(peerId);
+        if (!status || status.height <= this.chain.height) continue;
+        let added = 0;
+        let bad = false;
+        while (this.chain.height < status.height && !bad) {
+          const blocks = await this.transport.blocks(peerId, this.chain.nextHeight, 100);
+          if (blocks.length === 0) break;
+          for (const block of blocks) {
+            if (block?.header?.height !== this.chain.nextHeight) continue; // đã có (do đồng thuận chốt song song)
+            const err = this.chain.commitBlock(block);
+            if (err) {
+              this.log('ĐỒNG BỘ', `Từ chối block #${block.header?.height} do ${peerId} gửi: ${err}`);
+              bad = true;
+              break;
+            }
+            this.mempool.update(block.transactions);
+            added++;
+          }
         }
-        this.mempool.remove(block.transactions);
-        daThem++;
+        if (added > 0) {
+          this.log('ĐỒNG BỘ', `Tải ${added} block từ ${peerId}, đã kiểm chữ ký đầy đủ → chiều cao ${this.chain.height}`);
+          this.engine.notifyChainAdvanced();
+        }
+        if (!bad && this.chain.height >= status.height) break; // đã bắt kịp
       }
-
-      if (daThem === 0) continue; // peer này gửi block hỏng/giả → thử hỏi peer tiếp theo
-
-      this.mempool.prune();
-      this.log('ĐỒNG BỘ', `Tải ${daThem} block từ ${peer.id}, đã kiểm tra chữ ký đầy đủ → chiều cao hiện tại ${this.chain.height}`);
-      this.engine.notifyChainAdvanced(); // báo bộ máy đồng thuận nhảy tới chiều cao mới
-      return; // đã tải được từ một peer là đủ cho lượt này
+    } finally {
+      this.syncing = false;
+      if (this.syncQueued) {
+        this.syncQueued = false;
+        setTimeout(() => void this.syncOnce(), 50);
+      }
     }
   }
 
-  /** In log dạng:  [giờ] [v1] ② PREVOTE  Đã kiểm tra block… */
-  log(event: string, moTa: string, detail?: Record<string, unknown>): void {
-    if (this.options.verbose === false) return;
-    const gio = new Date().toISOString().slice(11, 23);
-    console.log(`[${gio}] [${this.self.id}] ${event.padEnd(16)} ${moTa}`);
+  /** Gửi lại giao dịch đang chờ — phòng khi bản tin lần đầu bị rơi */
+  private regossip(): void {
+    if (this.role !== 'validator') return;
+    for (const tx of this.mempool.list().slice(0, 200)) this.transport.broadcast({ type: 'tx', payload: tx });
+  }
+
+  status() {
+    const c = this.engine.getState();
+    return {
+      nodeId: this.nodeId,
+      role: this.role,
+      chainId: this.chain.chainId,
+      genesisHash: this.chain.genesisHash,
+      height: this.chain.height,
+      latestHash: this.chain.latestHash,
+      latestTime: this.chain.latestBlock.header.timestamp,
+      mempool: this.mempool.size(),
+      consensus: { round: c.round, step: c.step, leader: c.leader, lockedRound: c.lockedRound },
+      validators: this.chain.validatorSet.size,
+      quorum: this.chain.validatorSet.quorum,
+      peers: this.transport.peers(),
+      unreachablePeers: this.transport.unreachable(),
+      uptimeSec: Math.round((Date.now() - this.startedAt) / 1000),
+    };
   }
 }

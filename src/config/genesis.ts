@@ -1,112 +1,138 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 2 · VÍ]  genesis.ts — Cấu hình mạng
+   [THÀNH VIÊN 2 · SỔ CÁI]  genesis.ts — Điểm khởi đầu chung của mạng
    ───────────────────────────────────────────────────────────────────────────
-   • Tóm tắt 1 câu:   Quy định điểm khởi đầu chung cho cả 4 node ngay lúc bật:
-                      thời điểm block #0 cố định, danh tính 4 validator, và
-                      4 ví demo có sẵn 1000 đồng vốn ban đầu.
-   • File này làm gì?  Khai báo 4 validator, 4 ví demo và số dư ban đầu.
-   • Ai gọi file này?  network/node.ts, cli/index.ts, src/main.ts, src/demo.ts
-   • File này gọi ai?  wallet/keys.ts (sinh khoá)
+   • File này làm gì?  • Đọc và kiểm tra file genesis.json.
+                       • Dựng genesis mẫu cho mạng thử nghiệm 4 quốc gia:
+                         VN (VND), TH (THB), SG (SGD), MY (MYR) — mỗi nước có
+                         một NHTW (validator + bên phát hành) và một ngân hàng
+                         thương mại, cộng một node quan sát của kiểm toán.
+   • Ai gọi file này?  config/testnet.ts, main.ts, demo.ts, tests/
+   • File này gọi ai?  ledger/keys.ts, ledger/state.ts (kiểm tra genesis)
 
-   ⚠ Khoá được sinh TẤT ĐỊNH từ mật khẩu nên máy của cả 4 thành viên đều ra
-     cùng địa chỉ → demo dễ đối chiếu. Hệ thống thật KHÔNG BAO GIỜ để khoá
-     riêng trong mã nguồn.
+   ⚠ Tên tổ chức trong mạng mẫu đều là GIẢ LẬP, không đại diện tổ chức thật.
+   ⚠ Khoá KHÔNG nằm trong mã nguồn: lệnh `testnet` sinh khoá ngẫu nhiên vào file.
+     Riêng demo/test trong bộ nhớ dùng khoá tất định từ một chuỗi hạt giống.
    ═══════════════════════════════════════════════════════════════════════════ */
-import { keyPairFromPassphrase } from '../wallet/keys.js';
-import type { ValidatorInfo } from '../types.js';
+import { readFileSync } from 'node:fs';
+import type { GenesisDoc } from '../types.js';
+import { generateKeyPair, keyPairFromPassphrase, type KeyPair } from '../ledger/keys.js';
+import { WorldState } from '../ledger/state.js';
 
-/* ── PHẦN 1: CẤU HÌNH BLOCK GỐC & 4 VALIDATOR ──────────────────────────────── */
+/** Bốn quốc gia của mạng mẫu */
+export const DEMO_COUNTRIES = [
+  {
+    country: 'VN',
+    validatorId: 'vn',
+    nodeName: 'Node Việt Nam',
+    currency: { code: 'VND', name: 'Đồng Việt Nam (token)', decimals: 0 },
+    centralBank: 'Ngân hàng trung ương Việt Nam (giả lập)',
+    bank: 'Ngân hàng thương mại Việt Nam (giả lập)',
+  },
+  {
+    country: 'TH',
+    validatorId: 'th',
+    nodeName: 'Node Thái Lan',
+    currency: { code: 'THB', name: 'Baht Thái (token)', decimals: 2 },
+    centralBank: 'Ngân hàng trung ương Thái Lan (giả lập)',
+    bank: 'Ngân hàng thương mại Thái Lan (giả lập)',
+  },
+  {
+    country: 'SG',
+    validatorId: 'sg',
+    nodeName: 'Node Singapore',
+    currency: { code: 'SGD', name: 'Đô la Singapore (token)', decimals: 2 },
+    centralBank: 'Cơ quan tiền tệ Singapore (giả lập)',
+    bank: 'Ngân hàng thương mại Singapore (giả lập)',
+  },
+  {
+    country: 'MY',
+    validatorId: 'my',
+    nodeName: 'Node Malaysia',
+    currency: { code: 'MYR', name: 'Ringgit Malaysia (token)', decimals: 2 },
+    centralBank: 'Ngân hàng trung ương Malaysia (giả lập)',
+    bank: 'Ngân hàng thương mại Malaysia (giả lập)',
+  },
+] as const;
 
-/**
- * TÁC DỤNG: Cố định thời điểm của block genesis (block #0).
- * Ý NGHĨA: Vì `timestamp` nằm trong block header để tính hash — nếu dùng `Date.now()` thì
- * 4 node bật lệch nhau vài giây sẽ ra 4 block #0 khác hash → vĩnh viễn không nối chung chuỗi được!
- */
-export const GENESIS_TIMESTAMP = 1_700_000_000_000;
+export const AUDITOR_ID = 'auditor';
 
-/**
- * TÁC DỤNG: Khai báo danh sách gốc 4 validator (cổng 4001–4004).
- * Ý NGHĨA: Quy định trước tập thành viên có quyền bỏ phiếu (mạng PBFT cần biết trước danh sách N = 4),
- * và thứ tự mảng `[v1, v2, v3, v4]` quyết định lượt luân phiên làm leader `(height + round) % 4`.
- */
-const VALIDATOR_SEEDS = [
-  { id: 'v1', name: 'Validator 1 - Hà Nội', port: 4001 },
-  { id: 'v2', name: 'Validator 2 - Đà Nẵng', port: 4002 },
-  { id: 'v3', name: 'Validator 3 - Huế', port: 4003 },
-  { id: 'v4', name: 'Validator 4 - Sài Gòn', port: 4004 },
-];
-
-/** Thông tin đầy đủ của 1 validator (gồm cả `privateKey` để tự ký phiếu bầu) */
-export interface ValidatorSecret extends ValidatorInfo {
-  privateKey: string;
+/** Toàn bộ khoá của mạng mẫu */
+export interface NetworkKeys {
+  /** khoá node validator, theo mã validator (vn, th…) */
+  validators: Record<string, KeyPair>;
+  /** khoá node quan sát */
+  observers: Record<string, KeyPair>;
+  /** khoá ví tổ chức, theo mã thành viên (cb-vn, bank-vn…) */
+  wallets: Record<string, KeyPair>;
 }
 
 /**
- * TÁC DỤNG: Sinh sẵn cặp khoá Ed25519 (cố định theo id) + địa chỉ ví + host/port cho cả 4 validator.
- * Ý NGHĨA: Vì sao validator cũng cần ví? Để dùng `privateKey` ký lá phiếu đồng thuận (chống người ngoài
- * bỏ phiếu giả), dùng `publicKey` cho 3 node kia kiểm tra phiếu, và dùng `address` nhận tiền phí giao dịch!
+ * Sinh khoá cho mạng mẫu.
+ * @param seed bỏ trống = NGẪU NHIÊN (chạy thật); có seed = tất định (chỉ demo/test)
  */
-export const VALIDATOR_SECRETS: ValidatorSecret[] = VALIDATOR_SEEDS.map((v) => {
-  const keys = keyPairFromPassphrase(`omc-blockchain-validator-${v.id}`);
-  return {
-    id: v.id,
-    name: v.name,
-    address: keys.address,
-    publicKey: keys.publicKey,
-    privateKey: keys.privateKey,
-    host: '127.0.0.1',
-    port: v.port,
+export function generateNetworkKeys(seed?: string): NetworkKeys {
+  const make = (label: string) => (seed ? keyPairFromPassphrase(`${seed}/${label}`) : generateKeyPair());
+  const keys: NetworkKeys = { validators: {}, observers: {}, wallets: {} };
+  for (const c of DEMO_COUNTRIES) {
+    keys.validators[c.validatorId] = make(`validator/${c.validatorId}`);
+    keys.wallets[`cb-${c.validatorId}`] = make(`wallet/cb-${c.validatorId}`);
+    keys.wallets[`bank-${c.validatorId}`] = make(`wallet/bank-${c.validatorId}`);
+  }
+  keys.observers[AUDITOR_ID] = make(`observer/${AUDITOR_ID}`);
+  return keys;
+}
+
+export interface BuildGenesisOptions {
+  chainId: string;
+  genesisTime: number;
+  keys: NetworkKeys;
+  /** URL gợi ý của từng validator (theo mã) */
+  urls?: Record<string, string>;
+  maxTxPerBlock?: number;
+}
+
+/** Dựng genesis.json cho mạng mẫu 4 quốc gia */
+export function buildDemoGenesis(o: BuildGenesisOptions): GenesisDoc {
+  const g: GenesisDoc = {
+    chainId: o.chainId,
+    genesisTime: o.genesisTime,
+    params: { maxTxPerBlock: o.maxTxPerBlock ?? 200 },
+    validators: [],
+    observers: [{ id: AUDITOR_ID, name: 'Cơ quan kiểm toán liên minh (giả lập)', publicKey: o.keys.observers[AUDITOR_ID].publicKey }],
+    members: [],
+    currencies: [],
+    balances: [],
   };
-});
-
-/**
- * TÁC DỤNG: Lọc bỏ `privateKey`, chỉ giữ lại thông tin CÔNG KHAI của 4 validator.
- * Ý NGHĨA: Tránh vô tình làm lộ `privateKey` khi chia sẻ danh sách validator trong mạng hay trả ra API `/validators`.
- */
-export const VALIDATORS: ValidatorInfo[] = VALIDATOR_SECRETS.map(({ privateKey, ...congKhai }) => congKhai);
-
-/**
- * TÁC DỤNG: Tìm thông tin đầy đủ (gồm `privateKey`) của đúng 1 validator theo mã `"v1" | "v2" | "v3" | "v4"`.
- * Ý NGHĨA: Khi bật 4 tiến trình độc lập (`npm run node1`..`node4`), mỗi máy chỉ bốc đúng khoá riêng
- * của bản thân nó để tự ký phiếu, không dùng nhầm khoá của node khác.
- */
-export function validatorSecretById(id: string): ValidatorSecret {
-  const found = VALIDATOR_SECRETS.find((v) => v.id === id);
-  if (!found)
-    throw new Error(`Không tìm thấy validator "${id}". Chọn một trong: ${VALIDATOR_SECRETS.map((v) => v.id).join(', ')}`);
-  return found;
+  for (const c of DEMO_COUNTRIES) {
+    const v = { id: c.validatorId, name: c.nodeName, country: c.country, publicKey: o.keys.validators[c.validatorId].publicKey } as GenesisDoc['validators'][number];
+    if (o.urls?.[c.validatorId]) v.url = o.urls[c.validatorId];
+    g.validators.push(v);
+    const cb = o.keys.wallets[`cb-${c.validatorId}`];
+    const bank = o.keys.wallets[`bank-${c.validatorId}`];
+    g.members.push({ address: cb.address, id: `cb-${c.validatorId}`, name: c.centralBank, role: 'central_bank', country: c.country });
+    g.members.push({ address: bank.address, id: `bank-${c.validatorId}`, name: c.bank, role: 'bank', country: c.country });
+    g.currencies.push({ code: c.currency.code, name: c.currency.name, decimals: c.currency.decimals, issuer: cb.address });
+  }
+  validateGenesisDoc(g);
+  return g;
 }
 
-/**
- * TÁC DỤNG: Ghép `host` và `port` thành địa chỉ HTTP gốc của validator (ví dụ `"http://127.0.0.1:4001"`).
- * Ý NGHĨA: Chuẩn hoá cách tạo URL ở 1 chỗ duy nhất để CLI và P2P không phải tự ghép chuỗi rải rác.
- */
-export function apiUrlOf(v: ValidatorInfo): string {
-  return `http://${v.host}:${v.port}`;
+/** Kiểm tra genesis — ném lỗi kèm lý do nếu sai */
+export function validateGenesisDoc(g: GenesisDoc): void {
+  if (!g || typeof g !== 'object') throw new Error('genesis.json rỗng');
+  if (typeof g.chainId !== 'string' || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(g.chainId)) throw new Error('chainId không hợp lệ (chữ thường, số, gạch nối)');
+  if (!Number.isSafeInteger(g.genesisTime) || g.genesisTime <= 0) throw new Error('genesisTime không hợp lệ');
+  if (!g.params || !Number.isInteger(g.params.maxTxPerBlock) || g.params.maxTxPerBlock < 1) throw new Error('params.maxTxPerBlock không hợp lệ');
+  WorldState.fromGenesis(g); // kiểm tra toàn bộ luật nghiệp vụ (trùng mã, bên phát hành phải là NHTW…)
 }
 
-/* ── PHẦN 2: CẤU HÌNH 4 VÍ NGƯỜI DÙNG DEMO & SỐ DƯ KHỞI TẠO ───────────────── */
-
-/**
- * TÁC DỤNG: Khai báo tên 4 ví người dùng demo (`alice`, `bob`, `carol`, `dave`).
- * Ý NGHĨA: Dùng tên thân mật dễ nhớ thay vì chuỗi `0x...` dài ngoằng để tiện thao tác khi demo trên lớp.
- */
-export const DEMO_ACCOUNTS = ['alice', 'bob', 'carol', 'dave'] as const;
-export type DemoAccountName = (typeof DEMO_ACCOUNTS)[number];
-
-/**
- * TÁC DỤNG: Lấy trọn bộ ví `{ privateKey, publicKey, address }` theo tên người dùng (ví dụ `"alice"`).
- * Ý NGHĨA: Nhờ sinh tất định từ mật khẩu nên chỉ cần gõ tên `"alice"` ở bất kỳ máy nào cũng ra đúng 1 ví.
- */
-export function walletOf(name: string) {
-  return keyPairFromPassphrase(`omc-blockchain-user-${name}`);
+export function loadGenesis(path: string): GenesisDoc {
+  let g: GenesisDoc;
+  try {
+    g = JSON.parse(readFileSync(path, 'utf8')) as GenesisDoc;
+  } catch (e) {
+    throw new Error(`Không đọc được ${path}: ${(e as Error).message}`);
+  }
+  validateGenesisDoc(g);
+  return g;
 }
-
-/**
- * TÁC DỤNG: Cấp số dư khởi tạo cho 4 ví demo (mỗi ví 1000 đồng) khi mạng mới bật.
- * Ý NGHĨA: Nếu mọi tài khoản đều bắt đầu từ 0 đồng thì không ai chuyển tiền thử được → cần cấp vốn ban đầu
- * ở block genesis. Riêng 4 validator khởi đầu 0 đồng để lúc demo thấy rõ tiền phí chảy về ví của leader!
- */
-export const GENESIS_BALANCES: Record<string, number> = Object.fromEntries(
-  DEMO_ACCOUNTS.map((name) => [walletOf(name).address, 1000]),
-);

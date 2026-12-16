@@ -1,180 +1,143 @@
 # Phân công 4 thành viên
 
-Mỗi người **sở hữu một nhóm file + một file test riêng**, khối lượng code tương đương nhau,
-có **một phần trình bày 4–6 phút** và **một màn demo riêng trên mạng thật**.
-Khi vấn đáp, mỗi người mở đúng file của mình — nhưng **ai cũng phải nắm Phần chung** bên dưới,
-vì thầy có thể hỏi bất kỳ ai về bức tranh tổng thể.
+Hai phần **cốt lõi** của đề tài do nhóm trưởng và Ninh đảm nhận:
+
+- **Đồng thuận và chuỗi khối**, đúng yêu cầu "cơ chế voting đồng thuận".
+- **Sổ cái nghiệp vụ**: luật thanh toán liên ngân hàng.
+
+Hai bạn Quân làm các phần **nền tảng và vận hành** bao quanh, nhẹ hơn. Mỗi người vẫn sở hữu một nhóm file,
+có kiểm thử riêng và một đoạn trình bày. **Ai cũng phải nắm Phần chung** bên dưới.
 
 ---
 
-## Bảng tổng — chia việc đã cân bằng
+## Bảng tổng
 
-| | Người | Chủ đề | File phụ trách | Dòng code | Test | Trình bày |
+| | Người | Chủ đề | File phụ trách | Dòng | Kiểm thử | Trình bày |
 |---|---|---|---|---|---|---|
-| **TV1** | **Nguyễn Hồng Phúc** (nhóm trưởng) | Cấu trúc dữ liệu, toàn vẹn chuỗi, tập validator **+ mở đầu giới thiệu đề tài** | `src/core/*` (hash, merkle, block, blockchain), `src/types.ts`, `src/consensus/validatorSet.ts` | ~620 | `core.test.ts` (16 test) | Mở đầu + màn "sửa trộm block" |
-| **TV2** | **Nguyễn Hải Ninh** | Ví, chữ ký số, giao dịch, phía người dùng | `src/wallet/*` (keys, transaction, state, mempool), `src/config/genesis.ts`, `src/cli/index.ts` | ~710 | `wallet.test.ts` (17 test) | Màn "gửi giao dịch" |
-| **TV3** | **Nguyễn Hữu Quân** | Đồng thuận bỏ phiếu ★ trọng tâm đề bài | `src/consensus/vote.ts`, `src/consensus/engine.ts` | ~630 | `consensus.test.ts` (11 test) | Màn "bỏ phiếu" + "tắt leader" |
-| **TV4** | **Trần Văn Hồng Quân** | Mạng P2P, lắp ghép node, vận hành **+ kết luận** | `src/network/*` (p2p, node, api), `src/main.ts`, `src/demo.ts`, `scripts/*.sh` | ~700 | `network.test.ts` (11 test) | Khởi động mạng, đồng bộ, dừng an toàn, kết luận |
+| **TV1** | **Nguyễn Hồng Phúc** (nhóm trưởng) | ★ **Đồng thuận Tendermint và chuỗi khối** | `consensus/engine.ts`, `vote.ts`, `proposal.ts`, `signer.ts`; `core/blockchain.ts`, `storage.ts`; `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts` | ~2.040 | `consensus.test.ts` (12), `core.test.ts` (12) | Mở đầu; hai vòng phiếu, khoá block, tắt leader, khởi động lại và đồng bộ |
+| **TV2** | **Nguyễn Hải Ninh** | ★ **Sổ cái nghiệp vụ, ví, CLI** | `ledger/*` (keys, keystore, amount, transaction, state, mempool), `config/genesis.ts`, `cli/index.ts` | ~1.900 | `ledger.test.ts` (30) | Phát hành, chuyển tiền, `paymentId`, PvP |
+| **TV3** | **Nguyễn Hữu Quân** | Cấu trúc dữ liệu nền | `types.ts`, `core/hash.ts`, `merkle.ts`, `block.ts`, `consensus/validatorSet.ts` | ~670 | `structures.test.ts` (4) | Block trông thế nào; sửa trộm → kiểm toán phát hiện |
+| **TV4** | **Trần Văn Hồng Quân** | Vận hành và giao diện | `network/api.ts`, `config/config.ts`, `testnet.ts`, `main.ts`, `demo.ts`, `web/*`, `Dockerfile`, `scripts/` | ~1.910 | `network.test.ts` (8) | Giao diện web, Docker, kết luận |
 
-**Vì sao chia như vậy là hợp lý:**
-- **TV1** gánh **phần mở đầu**: giới thiệu đề tài và kiến trúc cho thầy hiểu trước khi vào chi tiết.
-  Nhận thêm `types.ts` vì đó chính là "hình dạng dữ liệu" (giao dịch, block, phiếu) — đúng chuyên môn cấu trúc dữ liệu.
-  Nhận thêm `validatorSet.ts` — phần dễ nhất của đồng thuận, chỉ là vài công thức (quorum, số node hỏng
-  chịu được, ai là leader) — để san bớt độ khó cho TV3. Phần code core vốn dễ, nên TV1 gánh thêm hợp lý.
-- **TV2** nhận thêm `cli/index.ts` vì CLI chính là **cái ví của người dùng**: nơi khoá riêng được dùng để ký giao dịch.
-  `genesis.ts` khai báo ví demo và số dư ban đầu — cũng thuộc về ví.
-- **TV3** chỉ giữ `vote.ts` + `engine.ts` vì `engine.ts` là file khó nhất dự án và là trọng tâm đề bài.
-  TV3 **dùng** các công thức của TV1 (quorum, leader) nhưng không phải giải thích cách tính.
-- **TV4** nhận `main.ts` (khởi động node) và `demo.ts` (dựng 4 node trong một tiến trình) vì cả hai đều là
-  chuyện **lắp ghép và vận hành mạng**. TV4 chốt lại bằng phần kết luận.
+Phần của TV4 nhiều dòng chủ yếu do giao diện web (~1.030 dòng HTML/CSS/JS), nhưng ít thuật toán.
 
-### Độ khó từng phần (sau khi đã cân lại)
+### Độ khó từng phần
 
 | Người | Độ khó | Chỗ khó nhất |
 |---|---|---|
-| **TV3** | ★★★★☆ — **khó nhất** | `engine.ts`: 4 pha, nhiều vòng, đồng hồ hết giờ, bản tin đến sớm; lý thuyết "vì sao 2 vòng phiếu" |
-| **TV4** | ★★★☆☆ | Code bất đồng bộ (`async/await`), gửi-và-quên, đồng bộ chuỗi |
-| **TV2** | ★★★☆☆ | Chữ ký số; áp dụng block "tất cả hoặc không"; mempool trừ cả tiền đang chờ |
-| **TV1** | ★★★☆☆ | Cây Merkle (số lẻ nhân đôi), công thức N = 3f + 1; phải mở đầu cho cả nhóm |
-
-👉 **Giao TV3 cho bạn nắm vững nhất nhóm.** Đề bài là về đồng thuận nên thầy hỏi phần này nhiều nhất —
-3 bạn còn lại cũng nên đọc qua 4 pha bỏ phiếu (Phần chung mục 2, bước ⑤ ⑥).
+| **TV1 — Phúc** | ★★★★★ | Vì sao cần khoá block; bảng quy tắc `applyRules`; kịch bản phân nhánh; sáu cửa kiểm tra block; đồng bộ không cần tin peer |
+| **TV2 — Ninh** | ★★★★☆ | "Tất cả hoặc không"; ký quỹ PvP; mempool có trạng thái chờ; biểu quyết quản trị |
+| **TV3 — Hữu Quân** | ★★☆☆☆ | Vì sao phải chuẩn hoá JSON trước khi băm; cây Merkle với số phần tử lẻ; công thức N = 3f + 1 |
+| **TV4 — Hồng Quân** | ★★☆☆☆ | Cấu hình node và testnet; API có token và giới hạn tần suất; ví trong trình duyệt |
 
 ---
 
-## ⭐ PHẦN CHUNG — ai cũng phải nói được (thầy hỏi ai cũng trả lời được)
+## ⭐ PHẦN CHUNG — ai cũng phải nói được
 
-### 1. Đề tài này là gì? (nói trong 30 giây)
+### 1. Đề tài này là gì? (30 giây)
 
-> Nhóm em xây một **blockchain thu nhỏ** chạy trên **4 máy (node) độc lập**. Điểm chính của đề là
-> **cơ chế đồng thuận bằng bỏ phiếu** thay cho đào coin: một block chỉ được ghi vào chuỗi khi
-> **ít nhất 3/4 validator ký tên đồng ý**, qua 2 vòng bỏ phiếu (prevote → precommit).
-> Chữ ký của họ được đính kèm block làm **bằng chứng**, ai cũng kiểm tra lại được.
-> Hệ thống vẫn chạy khi **1 node chết**, và **dừng an toàn** (không ghi sai) khi 2 node chết.
+> Nhóm em xây một **blockchain liên minh** cho thanh toán liên ngân hàng xuyên biên giới. Bốn ngân hàng
+> trung ương (giả lập) Việt Nam, Thái Lan, Singapore, Malaysia, mỗi bên chạy **một node validator**.
+> Các ngân hàng thương mại chuyển tiền và đổi ngoại tệ trên **một sổ cái chung**, không qua ngân hàng
+> đại lý. Không nước nào giữ sổ một mình: một block chỉ được ghi khi **≥ 3/4 validator ký xác nhận** qua
+> hai vòng bỏ phiếu của thuật toán **Tendermint**. Mạng vẫn chạy khi 1 node hỏng, và dừng an toàn,
+> không ghi sai, khi 2 node hỏng.
 
-### 2. Hành trình của MỘT giao dịch — 8 bước, đi qua cả 4 người
+### 2. Ba câu hỏi "vì sao" về nghiệp vụ
+
+| Câu hỏi | Trả lời ngắn |
+|---|---|
+| **Ai tạo ra tiền?** | Mỗi NHTW chỉ phát hành đồng tiền của nước mình, khi NHTM đã nộp dự trữ thật ở ngoài chuỗi. Tỷ lệ 1:1, giống mô hình mBridge và Dunbar của BIS |
+| **Vì sao ngân hàng chịu dùng?** | Không phải chôn vốn trong tài khoản nostro; đổi VND ⇄ THB trực tiếp, không vòng qua USD; PvP loại bỏ rủi ro Herstatt; chốt trong khoảng 1 giây; không quốc gia nào kiểm soát hạ tầng |
+| **Vì sao không dùng một CSDL chung?** | Ai giữ CSDL thì nước đó kiểm soát. Ở đây phải có 3/4 nước cùng ký thì dữ liệu mới được ghi, và ai cũng tự kiểm chứng được |
+
+### 3. Hành trình của MỘT lệnh chuyển tiền — 8 bước
 
 ```
- ① TV2  cli/index.ts         Alice gõ lệnh chuyển 100 cho Bob → CLI KÝ bằng khoá riêng ngay tại máy
- ② TV4  network/api.ts       Node nhận giao dịch đã ký qua POST /tx
- ③ TV2  wallet/mempool.ts    Kiểm tra chữ ký, nonce, số dư → cho vào phòng chờ (mempool)
- ④ TV4  network/p2p.ts       Lan truyền giao dịch cho 3 node còn lại
- ⑤ TV3  consensus/engine.ts  Leader gom giao dịch → tạo block → ĐỀ XUẤT cho cả mạng
- ⑥ TV3  consensus/engine.ts  Mọi node tự kiểm tra → PREVOTE → đủ 3/4 → PRECOMMIT → đủ 3/4 → CHỐT
- ⑦ TV1  core/blockchain.ts   Cửa kiểm tra cuối: hash, prevHash, đủ chữ ký → nối block vào chuỗi
- ⑧ TV2  wallet/state.ts      Trừ tiền Alice, cộng tiền Bob, trả phí cho leader
+ ① TV2  cli/index.ts          bank-vn gõ lệnh chuyển 250 triệu VND cho bank-th → KÝ bằng khoá tại máy
+ ② TV4  network/api.ts        Node vn nhận giao dịch đã ký qua POST /tx
+ ③ TV2  ledger/mempool.ts     Kiểm chữ ký, chainId, nonce, số dư, paymentId → vào hàng đợi
+ ④ TV1  network/p2p.ts        Lan truyền cho các validator khác (giữ đúng thứ tự)
+ ⑤ TV1  consensus/engine.ts   Leader (chọn theo công thức của TV3) đóng block, ký, ĐỀ XUẤT
+ ⑥ TV1  consensus/engine.ts   Mọi node tự kiểm → PREVOTE → đủ 3 → KHOÁ + PRECOMMIT → đủ 3 → CHỐT
+ ⑦ TV1  core/blockchain.ts    Sáu cửa kiểm tra (băm, Merkle của TV3) + 3 chữ ký → ghi SQLite
+ ⑧ TV2  ledger/state.ts       Trừ bank-vn, cộng bank-th, ghi paymentId đã dùng
 ```
 
-Thuộc lòng sơ đồ này là trả lời được câu "code chạy như thế nào?". Chi tiết từng hàm ở
-[`LUONG-CHAY-CODE.md`](LUONG-CHAY-CODE.md).
+Chi tiết từng hàm ở [`LUONG-CHAY-CODE.md`](LUONG-CHAY-CODE.md).
 
-### 3. Ba con số phải nhớ
+### 4. Các con số phải nhớ
 
 | Con số | Ý nghĩa |
 |---|---|
-| **N = 4** | 4 validator (v1–v4), cổng 4001–4004 |
-| **quorum = 3** | Cần ≥ 3/4 phiếu để thông qua (công thức ⌊2N/3⌋ + 1) |
-| **f = 1** | Chịu được tối đa 1 node hỏng (công thức N = 3f + 1) |
+| **N = 4** | 4 validator `vn`, `th`, `sg`, `my` (cổng 4001–4004) + 1 node quan sát `auditor` (4005) |
+| **quorum = 3** | ⌊2N/3⌋ + 1 phiếu để chốt block hoặc thông qua đề xuất quản trị |
+| **f = 1** | Chịu được 1 node hỏng hoặc gian lận (N = 3f + 1) |
+| **3 s / 1 s / +0,5 s** | Chờ đề xuất / chờ thêm phiếu / mỗi vòng sau cộng thêm |
+| **0,4–0,8 s** | Thời gian từ lúc gửi tới lúc chốt khi mạng bình thường |
+| **≈ 165–198 giao dịch/giây** | Thông lượng đo được trên một máy (5 tiến trình) |
+| **66** | Số kiểm thử tự động (24 + 30 + 4 + 8) |
 
 ---
 
-## Thành viên 1 — Nguyễn Hồng Phúc (nhóm trưởng): Cấu trúc dữ liệu & toàn vẹn chuỗi (+ mở đầu)
+## Thành viên 1 — Nguyễn Hồng Phúc (nhóm trưởng): Đồng thuận và chuỗi khối ★
 
-**File:** `src/types.ts`, `src/core/hash.ts`, `merkle.ts`, `block.ts`, `blockchain.ts`,
-`src/consensus/validatorSet.ts`, `tests/core.test.ts`
+**Phải nói được:**
 
-**Phần mở đầu (~2 phút):** giới thiệu đề tài (Phần chung mục 1), vẽ kiến trúc 4 tầng trong README,
-nói ai phụ trách tầng nào, nêu **3 con số** N = 4, quorum = 3, f = 1, rồi vào phần demo của mình.
+- Ba bước propose → prevote → precommit; vì sao cần hai vòng phiếu.
+- **Khoá block** và **đề xuất lại** (`validBlock`, `polRound`); kịch bản phân nhánh của bản cũ và cách khoá chặn nó (Hình 9).
+- Bảng quy tắc `applyRules`; chốt ở bất kỳ vòng nào; nhảy vòng khi thấy f + 1 validator ở vòng cao hơn; thời gian chờ tăng dần; không tạo block rỗng.
+- Phiếu và đề xuất có chữ ký, có `chainId`; phát hiện leader gửi hai đề xuất, validator bỏ hai phiếu.
+- Bộ ký chống ký đôi (`signer-state.json`), nhật ký khoá (`consensus-lock.json`).
+- Sáu cửa kiểm tra block; vì sao `stateRoot` nằm trong header; ghi SQLite nguyên tử; kiểm toán `verifyChain`.
+- Lắp ráp node (`node.ts`); đồng bộ kéo, không cần tin peer; xác thực P2P; lỗi thứ tự nonce khi lan truyền song song và cách sửa.
+- Kiểm thử đột biến: tắt dòng khoá → kiểm thử phân nhánh thất bại.
 
-**Phải hiểu và giải thích được:**
-- `types.ts`: 5 kiểu dữ liệu chính — Transaction, Block, Vote, ValidatorInfo, P2PMessage.
-- Hàm băm SHA-256: một chiều, đổi 1 ký tự là hash đổi hoàn toàn.
-- **Canonical JSON** (`hash.ts › canonicalize`): vì sao phải sắp xếp key trước khi băm.
-- **Cây Merkle**: gộp N giao dịch thành 1 hash; số lẻ thì nhân đôi node cuối.
-- **Block**: header + giao dịch + `commitVotes`. Vì sao `commitVotes` **không** nằm trong hash.
-- **Chuỗi**: `prevHash` tạo liên kết; điều kiện trong `validateCandidate`.
-- **`verifyChain`**: duyệt lại cả chuỗi — kiểm tra hash, liên kết, **chữ ký từng giao dịch**, đủ 2/3 phiếu.
-- **Tập validator** (`validatorSet.ts`):
-  - **N = 3f + 1** → 4 node chịu được 1 node hỏng (`faultTolerance`).
-  - **quorum = ⌊2N/3⌋ + 1 = 3** (`quorum`).
-  - **Leader luân phiên** `(height + round) % N` (`leaderFor`): đổi chiều cao thì đổi leader (không ai độc quyền),
-    đổi round thì đổi leader (leader chết có người thay).
+**Màn demo:** `cli watch` thấy từng bước. Tắt node đang là leader → `⏰ HẾT GIỜ` → `⏰ ĐỔI LEADER` → vẫn
+chốt với 3 chữ ký. Bật lại → node nạp từ SQLite và đồng bộ. Chạy `npx vitest run tests/consensus.test.ts`.
 
-**Màn demo của TV1 — sửa trộm lịch sử:**
-```bash
-npm run cli -- tamper 1                               # giả làm kẻ xấu sửa block #1 trên node v1
-npm run cli -- verify                                 # ✘ LỖI: Block #1, giao dịch ...: Hash giao dịch không khớp nội dung
-npm run cli -- verify --node http://127.0.0.1:4002    # ✔ node v2 vẫn hợp lệ
-```
-> Nói: "Kẻ xấu chỉ sửa được bản sao của chính mình, và bị phát hiện ngay. Các node khác vẫn giữ
-> bản đúng, nên không lừa được ai."
-> Sau đó **bắt buộc** tắt rồi bật lại node v1 để nó tự đồng bộ lại chuỗi đúng, rồi mới sang màn sau.
+## Thành viên 2 — Nguyễn Hải Ninh: Sổ cái nghiệp vụ, ví, CLI ★
 
----
+**Phải nói được:**
 
-## Thành viên 2 — Nguyễn Hải Ninh: Ví, chữ ký số, giao dịch
+- Ed25519, địa chỉ từ khoá công khai, ví mã hoá PBKDF2 + AES-GCM (`keys.ts`, `keystore.ts`).
+- Số tiền là chuỗi số nguyên + BigInt (`amount.ts`).
+- Hai lớp kiểm tra giao dịch: tự thân (`transaction.ts`) và theo sổ cái (`state.ts`).
+- Tám loại giao dịch. Chỉ bên phát hành được `mint`. `paymentId` chống ghi trùng.
+- PvP: ký quỹ khi chào; hai vế chuyển trong cùng một giao dịch; thất bại thì không vế nào chạy.
+- Quản trị: đề xuất, phê duyệt, đủ 3/4 thì kiểm tra lại và thực thi. Thêm validator thì quorum đổi.
+- Mempool có trạng thái chờ. Bất biến: tổng cung = số dư + ký quỹ.
 
-**File:** `src/wallet/keys.ts`, `transaction.ts`, `state.ts`, `mempool.ts`, `src/config/genesis.ts`,
-`src/cli/index.ts`, `tests/wallet.test.ts`
+**Màn demo:** `mint` → `transfer` có `paymentId` → gửi trùng bị từ chối → `swap-offer` (xem tiền bị khoá)
+→ `swap-accept` → PvP thiếu tiền bị từ chối → `swap-cancel` hoàn tiền. Kịch bản chi tiết:
+[`KICHBAN/KICH-BAN-TV2-NINH.md`](../KICHBAN/KICH-BAN-TV2-NINH.md).
 
-**Phải hiểu và giải thích được:**
-- **Ed25519**: khoá riêng để ký, khoá công khai để xác minh; không suy ngược được.
-- **Địa chỉ ví** = 20 byte đầu của SHA-256(public key).
-- **Genesis**: khoá sinh tất định từ mật khẩu để cả nhóm ra cùng địa chỉ (hệ thật không làm vậy);
-  mỗi ví demo có sẵn 1000.
-- **CLI = ví người dùng**: ký **tại máy**, chỉ gửi giao dịch đã ký lên node; khoá riêng không đi qua mạng.
-  Cách CLI tính `nonce` (`nextNonce`).
-- **Ký giao dịch**: chỉ ký phần nội dung, không ký chính chữ ký.
-- **Nonce** chống gửi lại giao dịch cũ (replay attack).
-- **World state**: blockchain lưu *lịch sử*, state là *kết quả*. Áp dụng block kiểu "tất cả hoặc không".
-- **Mempool**: phòng chờ, kiểm tra số dư *đã trừ phần đang chờ*, ưu tiên phí cao.
+## Thành viên 3 — Nguyễn Hữu Quân: Cấu trúc dữ liệu nền
 
-**Màn demo của TV2:**
-```bash
-npm run cli -- wallets
-npm run cli -- tx alice carol 50
-npm run cli -- mempool      # gõ ngay, trước khi block được chốt
-npm run cli -- balances
-```
+**Phải nói được:**
 
----
+- Các kiểu dữ liệu chính trong `types.ts`: giao dịch, block (header + giao dịch + phiếu), phiếu, đề xuất.
+- JSON chuẩn hoá: cùng dữ liệu thì cùng mã băm trên mọi máy (`hash.ts`).
+- Cây Merkle, cách xử lý số phần tử lẻ, bằng chứng Merkle (`merkle.ts`).
+- Các trường của header. Mã băm block = SHA-256(header), không gồm phiếu (`block.ts`).
+- Công thức N = 3f + 1, quorum = ⌊2N/3⌋ + 1, leader = `validators[(h + r) mod N]` (`validatorSet.ts`).
+- Vì sao sửa một con số trong block cũ là bị phát hiện ngay: mã băm giao dịch không còn khớp nội dung.
 
-## Thành viên 3 — Nguyễn Hữu Quân: Cơ chế đồng thuận bỏ phiếu ★ trọng tâm đề bài
+**Màn demo:** `cli block latest` (chỉ vào header, `txRoot`, phiếu precommit) → `cli tx <hash>` (bằng
+chứng Merkle hợp lệ) → `tamper 1` trên node kiểm toán → `verify` báo đúng block và giao dịch bị sửa.
 
-**File:** `src/consensus/vote.ts`, `engine.ts`, `tests/consensus.test.ts`
+## Thành viên 4 — Trần Văn Hồng Quân: Vận hành và giao diện
 
-**Phải hiểu và giải thích được:**
-- **Bài toán các vị tướng Byzantine**: vì sao phải bỏ phiếu khi có thể có node gian lận.
-- **Vì sao ngưỡng là 2/3 chứ không phải quá bán** → hai tập 2/3 luôn giao nhau ở ≥ 1 node trung thực
-  ⇒ không thể có hai block cùng được chốt. (Cách *tính* quorum và leader là phần của TV1.)
-- **4 pha** Propose → Prevote → Precommit → Commit; **vì sao cần 2 vòng phiếu**.
-- **Phiếu trắng (NIL)**: "tôi còn sống nhưng không đồng ý" — khác với im lặng.
-- **View change**: hết giờ → round + 1 → leader mới.
-- **Chống gian lận phiếu**: người ngoài, mạo danh, bỏ phiếu 2 lần (`vote.ts › verifyVote`, `tallyVotes`).
-- **Bản tin đến sớm** (`futureVotes`): node chậm nhận phiếu của block sau → cất đi, xử lý khi tới lượt.
+**Phải nói được:**
 
-**Màn demo của TV3:** chỉ 4 dòng log ① → ④ trên màn hình, chạy `npm run cli -- consensus`;
-rồi tắt node đang là leader → xem log `⏰ ĐỔI LEADER` → block vẫn được tạo.
+- Mỗi node chạy từ một file `config.json`; `npm run testnet` sinh khoá ngẫu nhiên, genesis, cấu hình, ví mã hoá, `docker-compose.yml` (`config/*`).
+- Khởi động và dừng node an toàn (`main.ts`); chạy bằng Docker (`Dockerfile`).
+- REST API cho ngân hàng, token, giới hạn tần suất, SSE cho giao diện (`api.ts`).
+- Giao diện web: ví giải mã và ký ngay trong trình duyệt bằng WebCrypto, khoá không gửi lên node (`web/app.js`).
+- Demo tường thuật 8 màn (`demo.ts`).
 
----
-
-## Thành viên 4 — Trần Văn Hồng Quân: Mạng P2P, lắp ghép node, vận hành (+ kết luận)
-
-**File:** `src/network/p2p.ts`, `node.ts`, `api.ts`, `src/main.ts`, `src/demo.ts`, `scripts/*.sh`,
-`tests/network.test.ts`
-
-**Phải hiểu và giải thích được:**
-- **`main.ts`**: 5 bước khởi động một node (đọc id → lấy khoá → dựng node → mở API → chạy đồng thuận).
-- **`node.ts`**: lắp 4 module của 4 người thành một node; xử lý 3 loại bản tin (proposal, vote, tx).
-- **Phi tập trung**: 4 tiến trình độc lập, không có máy chủ trung tâm, mỗi node giữ bản sao đầy đủ.
-- **Gossip "gửi và quên"**: mô phỏng mạng thật có thể mất gói; hệ vẫn chạy nhờ timeout + đồng bộ.
-- **Đồng bộ (`syncWithPeers`)**: node tụt hậu tải block về và **kiểm tra lại đủ chữ ký** — không tin ai.
-- **API tách 2 nhóm**: `/p2p/*` cho node nói với node; phần còn lại cho người dùng.
-- **`demo.ts`**: dựng 4 node trong một tiến trình, thay HTTP bằng gọi hàm trực tiếp — logic đồng thuận y hệt.
-
-**Màn demo của TV4:** bật lại node vừa tắt ở màn của TV3 → tự đồng bộ; tắt 2 node → mạng dừng an toàn;
-`npm test` (55 test). **Kết luận:** tóm tắt những gì hệ làm được và còn thiếu (câu 25 trong
-[`CAU-HOI-VAN-DAP.md`](CAU-HOI-VAN-DAP.md)).
+**Màn demo:** giao diện web: mở ví bank-vn, chuyển tiền, block mới hiện ngay; (tuỳ chọn) `docker compose up`;
+chạy `npm test` (66 kiểm thử) rồi kết luận.
 
 ---
 
@@ -182,21 +145,23 @@ rồi tắt node đang là leader → xem log `⏰ ĐỔI LEADER` → block vẫ
 
 | # | Ai | Nội dung | Thời gian |
 |---|---|---|---|
-| — | Cả nhóm | **Chuẩn bị trước giờ:** bật 4 node, gửi sẵn 1 giao dịch để có block #1 | — |
-| 1 | TV1 — Phúc | Giới thiệu đề tài, kiến trúc 4 tầng, 3 con số; block, bằng chứng đồng thuận; **sửa trộm → verify phát hiện** | 5' |
-| 2 | TV2 — Ninh | Ví, ký giao dịch tại máy, mempool, nonce chống gửi lại, số dư | 4' |
-| 3 | TV3 — Hữu Quân | 4 pha bỏ phiếu trên log, `consensus`; tắt leader → đổi leader | 5' |
-| 4 | TV4 — Hồng Quân | Bật lại node → tự đồng bộ; tắt 2 node → dừng an toàn; `npm test`; kết luận | 5' |
-| — | Cả nhóm | Vấn đáp — mỗi người trả lời phần mình, ai cũng nói được Phần chung | |
+| — | Cả nhóm | **Chuẩn bị:** `npm run testnet -- --force`, `npm run start:all`, mở `cli watch` và giao diện web | — |
+| 1 | TV1 — Phúc | Mở đầu: bài toán, động lực, kiến trúc, phân công | 2' |
+| 2 | TV2 — Ninh | Phát hành, chuyển tiền, `paymentId`, PvP thành công và thất bại | 5' |
+| 3 | TV3 — Hữu Quân | Block vừa tạo trông thế nào: header, băm, Merkle; sửa trộm → kiểm toán phát hiện | 3' |
+| 4 | TV1 — Phúc | Hai vòng phiếu trên `watch`, khoá block, tắt leader, khởi động lại và đồng bộ | 6' |
+| 5 | TV4 — Hồng Quân | Giao diện web, Docker, `npm test`, kết luận | 4' |
+| — | Cả nhóm | Vấn đáp: mỗi người trả lời phần mình, ai cũng nói được Phần chung | |
 
-Kịch bản lệnh chi tiết: [`KICH-BAN-DEMO.md`](KICH-BAN-DEMO.md).
+Kịch bản lệnh chi tiết: [`KICH-BAN-DEMO.md`](KICH-BAN-DEMO.md). Câu hỏi luyện tập: [`CAU-HOI-VAN-DAP.md`](CAU-HOI-VAN-DAP.md).
 
 ---
 
 ## Quy tắc làm việc trên Git
 
-Thầy có thể xem lịch sử commit để biết ai làm gì. Vì vậy:
-- **Mỗi người tự commit bằng tài khoản GitHub của mình** khi sửa file mình phụ trách
-  (thêm chú thích, thêm test, sửa lỗi...).
-- Lời commit ghi rõ phần: ví dụ `TV2: thêm test chống replay`, `TV3: giải thích view change`.
-- Trước khi trình bày, mỗi người **tự chạy `npm test` và tự chạy màn demo của mình** ít nhất một lần.
+- Mỗi người tự commit bằng tài khoản của mình khi sửa file mình phụ trách.
+- Lời commit ghi rõ phần, ví dụ `TV2: thêm kiểm thử PvP hết hạn`, `TV1: chú thích quy tắc đề xuất lại`.
+- Trước khi đẩy code: `npm run typecheck && npm test`.
+- **Báo cáo chỉ sửa trong `report/baocao.md`**, rồi chạy `npm run report`. Không sửa trực tiếp file `.docx`.
+- Không commit thư mục `testnet/` vì nó chứa khoá bí mật.
+- Trước buổi trình bày, mỗi người tự chạy màn demo của mình ít nhất một lần trên máy sẽ dùng để chiếu.

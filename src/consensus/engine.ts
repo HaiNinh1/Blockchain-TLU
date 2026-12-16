@@ -1,492 +1,695 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 3 · ĐỒNG THUẬN]  engine.ts — BỘ MÁY BỎ PHIẾU (trái tim đề bài)
+   [THÀNH VIÊN 1 · ĐỒNG THUẬN]  engine.ts — BỘ MÁY BỎ PHIẾU (thuật toán Tendermint)
    ───────────────────────────────────────────────────────────────────────────
-   • File này làm gì?  Điều khiển toàn bộ quy trình: đề xuất block → bỏ phiếu
-                       2 vòng → chốt block → sang block tiếp theo.
-   • Ai gọi file này?  network/node.ts (khởi động máy, đưa bản tin nhận được vào)
-   • File này gọi ai?  core/block.ts (tạo block), core/blockchain.ts (nối block),
-                       consensus/vote.ts (ký & đếm phiếu), wallet/mempool.ts
+   • File này làm gì?  Điều khiển quy trình: đề xuất → prevote → precommit →
+                       chốt, có KHOÁ block (locking) để không bao giờ phân nhánh.
+   • Ai gọi file này?  network/node.ts (khởi động, đưa bản tin nhận được vào)
+   • File này gọi ai?  core/blockchain.ts, consensus/vote.ts, consensus/proposal.ts,
+                       consensus/signer.ts, ledger/mempool.ts
 
-   ═══════════════════════════════════════════════════════════════════════════
-   🔁 MỘT VÒNG ĐỒNG THUẬN (tạo ra ĐÚNG MỘT block) đi qua 4 pha:
-   ═══════════════════════════════════════════════════════════════════════════
+   🔁 MỘT CHIỀU CAO (tạo ra ĐÚNG MỘT block) gồm một hoặc nhiều VÒNG, mỗi vòng:
+     ① PROPOSE   leader của (height, round) gửi đề xuất CÓ CHỮ KÝ.
+                 Nếu đã có "block hợp lệ" từ vòng trước (validBlock) thì PHẢI đề
+                 xuất lại đúng block đó, kèm polRound = vòng block đó đạt 2/3 prevote.
+     ② PREVOTE   mỗi validator bầu cho block nếu: block hợp lệ VÀ (mình chưa khoá,
+                 hoặc đang khoá đúng block này, hoặc có bằng chứng 2/3 prevote mới
+                 hơn lúc mình khoá). Ngược lại bầu NIL.
+     ③ PRECOMMIT thấy ≥ 2/3 prevote cho block B ⇒ KHOÁ B (lockedBlock = B) rồi
+                 precommit B. Thấy ≥ 2/3 prevote NIL ⇒ precommit NIL.
+     ④ COMMIT    thấy ≥ 2/3 precommit cho B (ở bất kỳ vòng nào) ⇒ chốt B.
+     ⏰ Mỗi bước có thời gian chờ, tăng dần theo vòng. Hết giờ mà chưa chốt
+        ⇒ sang vòng mới, leader mới (VIEW CHANGE).
+     ⏩ Thấy f+1 validator đã ở vòng cao hơn ⇒ nhảy lên vòng đó luôn.
 
-     ① PROPOSE (đề xuất)
-        Chỉ LEADER làm. Gom giao dịch từ mempool → tạo block → phát cho cả mạng.
+   ❓ VÌ SAO PHẢI KHOÁ? (lỗi của phiên bản trước)
+      Vòng 0: A, B, C precommit X nhưng chỉ A nhận đủ 3 phiếu và chốt X. B, C, D
+      hết giờ sang vòng 1. Nếu không có khoá, B, C, D có thể bầu và chốt block Y
+      ⇒ CÙNG CHIỀU CAO HAI BLOCK KHÁC NHAU — chuỗi phân nhánh, tiền bị chi hai lần.
+      Có khoá: B, C đã precommit X nên đang khoá X ⇒ không prevote Y ⇒ Y không đủ
+      2/3. Leader sau thấy X là validBlock nên đề xuất lại X ⇒ cả mạng chốt X.
+      (Xem test "mất bản tin precommit vẫn không phân nhánh" trong consensus.test.ts)
 
-     ② PREVOTE (bỏ phiếu vòng 1)  — "Tôi đồng ý block này"
-        MỌI validator tự kiểm tra block. Hợp lệ → ký phiếu cho block hash.
-        Không hợp lệ → ký phiếu NIL (phiếu trắng).
-
-     ③ PRECOMMIT (bỏ phiếu vòng 2) — "Tôi ĐÃ THẤY 2/3 mạng đồng ý"
-        Ai đếm được ≥ 3/4 phiếu prevote cùng trỏ về một block thì ký tiếp
-        phiếu precommit cho block đó.
-
-     ④ COMMIT (chốt)
-        Ai đếm được ≥ 3/4 phiếu precommit thì đính tập phiếu ấy vào block làm
-        BẰNG CHỨNG ĐỒNG THUẬN và nối block vào chuỗi. Xong → sang block sau.
-
-     ⏰ NẾU HẾT GIỜ MÀ CHƯA CHỐT ĐƯỢC (leader chết / mạng lỗi):
-        round + 1 → công thức (height + round) % N cho ra LEADER MỚI
-        → mạng tự phục hồi. Đây gọi là VIEW CHANGE.
-
-   ❓ VÌ SAO PHẢI HAI VÒNG PHIẾU MÀ KHÔNG PHẢI MỘT? (câu hỏi kinh điển)
-      Nếu chốt ngay sau vòng 1: node A thấy đủ 2/3 → chốt block X; node B do
-      mạng trễ chưa thấy đủ → hết giờ → sang vòng sau chốt block Y.
-      ⇒ Hai node có hai lịch sử khác nhau — CHUỖI BỊ PHÂN NHÁNH.
-      Vòng precommit buộc mỗi validator tuyên bố công khai "tôi đã CHỨNG KIẾN
-      2/3 mạng đồng ý", nên mọi node chốt đều dựa trên cùng một sự kiện đã
-      được đa số làm chứng ⇒ không thể có hai block cùng được chốt.
+   📖 Cài đặt theo: E. Buchman, J. Kwon, Z. Milosevic, "The latest gossip on BFT
+      consensus", 2018 — Algorithm 1.
    ═══════════════════════════════════════════════════════════════════════════ */
-import { createBlock } from '../core/block.js';
 import type { Blockchain } from '../core/blockchain.js';
-import type { Mempool } from '../wallet/mempool.js';
-import { NIL, type Block, type ConsensusPhase, type P2PMessage, type ValidatorInfo, type Vote, type VoteType } from '../types.js';
-import { createVote, tallyVotes, verifyVote } from './vote.js';
+import type { Mempool } from '../ledger/mempool.js';
+import { NIL, type Block, type ConsensusStep, type P2PMessage, type Proposal, type Vote, type VoteType } from '../types.js';
+import { proposalSignBytes, verifyProposal } from './proposal.js';
+import type { PrivValidator } from './signer.js';
 import type { ValidatorSet } from './validatorSet.js';
+import { majorityBlock, tally, verifyVote, voteSignBytes } from './vote.js';
 
 export interface EngineConfig {
-  /** Leader chờ bao lâu trước khi đóng block (để gom thêm giao dịch) */
+  /** Chờ đề xuất ở vòng 0 (ms); vòng r chờ thêm r × timeoutDeltaMs */
+  timeoutProposeMs: number;
+  /** Sau khi thấy 2/3 prevote lẫn lộn, chờ thêm trước khi precommit NIL */
+  timeoutPrevoteMs: number;
+  /** Sau khi thấy 2/3 precommit lẫn lộn, chờ thêm trước khi sang vòng mới */
+  timeoutPrecommitMs: number;
+  timeoutDeltaMs: number;
+  /** Leader chờ một chút để gom thêm giao dịch trước khi đóng block */
   proposeDelayMs: number;
-  /** Quá thời gian này mà chưa chốt được → đổi vòng, đổi leader */
-  roundTimeoutMs: number;
-  maxTxPerBlock: number;
-  /** Có tạo block rỗng khi không có giao dịch nào không */
-  allowEmptyBlocks: boolean;
+  /** Nghỉ sau khi chốt trước khi bắt đầu chiều cao mới */
+  commitDelayMs: number;
+  /** false = chỉ tạo block khi có giao dịch (mạng rảnh thì không phình chuỗi) */
+  createEmptyBlocks: boolean;
+  /** Chu kỳ gửi lại đề xuất/phiếu của chính mình (bù cho bản tin bị rơi) */
+  rebroadcastMs: number;
+  /** Độ lệch đồng hồ tối đa chấp nhận cho timestamp block */
+  maxClockDriftMs: number;
 }
 
 export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
-  proposeDelayMs: 800,
-  roundTimeoutMs: 5000,
-  maxTxPerBlock: 10,
-  allowEmptyBlocks: false,
+  timeoutProposeMs: 3000,
+  timeoutPrevoteMs: 1000,
+  timeoutPrecommitMs: 1000,
+  timeoutDeltaMs: 500,
+  proposeDelayMs: 300,
+  commitDelayMs: 300,
+  createEmptyBlocks: false,
+  rebroadcastMs: 2000,
+  maxClockDriftMs: 15_000,
 };
 
+/** Trạng thái khoá cần nhớ qua lần khởi động lại (ghi vào file WAL) */
+export interface LockState {
+  height: number;
+  lockedRound: number;
+  lockedBlock?: Block;
+  validRound: number;
+  validBlock?: Block;
+}
+
 export interface EngineDeps {
-  self: ValidatorInfo;
-  privateKey: string;
-  validators: ValidatorSet;
+  selfId: string;
+  signer: PrivValidator;
   chain: Blockchain;
   mempool: Mempool;
-  /** Hàm phát bản tin cho các node khác (do network/node.ts cung cấp) */
   broadcast: (message: P2PMessage) => void;
-  log: (event: string, moTa: string, detail?: Record<string, unknown>) => void;
+  log: (event: string, message: string, detail?: Record<string, unknown>) => void;
+  /** Gợi ý tầng mạng đồng bộ ngay (thấy block đã chốt mà mình chưa có) */
+  requestSync?: () => void;
+  /** Lưu/đọc trạng thái khoá */
+  wal?: { load(): LockState | undefined; save(state: LockState): void };
   config?: Partial<EngineConfig>;
+  now?: () => number;
 }
 
 export interface ConsensusEvent {
   at: number;
-  /** Nhãn ngắn của sự kiện, ví dụ "① ĐỀ XUẤT" */
   event: string;
-  /** Câu mô tả bằng tiếng Việt để người xem đọc hiểu ngay */
-  moTa: string;
+  message: string;
   height: number;
   round: number;
-  detail?: Record<string, unknown>;
 }
 
+type TimeoutKind = 'propose' | 'prevote' | 'precommit' | 'build';
+type ConsensusMessage = { type: 'proposal'; payload: Proposal } | { type: 'vote'; payload: Vote };
+
 export class ConsensusEngine {
-  /** Đang làm block thứ mấy */
   height = 0;
-  /** Vòng bỏ phiếu thứ mấy cho block đó (0 = suôn sẻ ngay lần đầu) */
   round = 0;
-  /** Đang ở pha nào trong 4 pha */
-  phase: ConsensusPhase = 'propose';
+  step: ConsensusStep = 'propose';
 
-  private readonly config: EngineConfig;
-  /** Block đang được xem xét ở vòng này */
-  private proposal?: Block;
-  /** Toàn bộ phiếu nhận được cho chiều cao hiện tại (mọi vòng) */
-  private votes: Vote[] = [];
-  /** Bản tin đến SỚM (cho block tương lai) → cất đi, phát lại sau */
-  private futureVotes: Vote[] = [];
-  private futureProposals: Block[] = [];
-  private roundTimer?: NodeJS.Timeout;
-  private proposeTimer?: NodeJS.Timeout;
+  private readonly cfg: EngineConfig;
   private running = false;
+  private vset!: ValidatorSet;
 
-  /** Nhật ký để hiển thị trên API/CLI cho thấy diễn biến bỏ phiếu */
+  // Trạng thái khoá (Tendermint)
+  private lockedRound = -1;
+  private lockedBlock?: Block;
+  private validRound = -1;
+  private validBlock?: Block;
+
+  // Dữ liệu của chiều cao hiện tại
+  private proposals = new Map<number, Proposal>();
+  private blocks = new Map<string, Block>();
+  private validity = new Map<string, string | null>();
+  private votes = new Map<string, Vote>();
+  private ownProposal?: Proposal;
+  private ownVotes: Vote[] = [];
+  private once = new Set<string>();
+  private armed = new Set<string>();
+  private future: ConsensusMessage[] = [];
+  private decided = false;
+
+  private timers = new Set<NodeJS.Timeout>();
+  private rebroadcastTimer?: NodeJS.Timeout;
+  private processing = false;
+  private dirty = false;
+
   readonly history: ConsensusEvent[] = [];
-  stats = { blocksCommitted: 0, viewChanges: 0, votesReceived: 0, rejectedVotes: 0 };
+  stats = { blocksCommitted: 0, viewChanges: 0, votesReceived: 0, rejectedMessages: 0, equivocations: 0 };
 
   constructor(private readonly deps: EngineDeps) {
-    this.config = { ...DEFAULT_ENGINE_CONFIG, ...deps.config };
+    this.cfg = { ...DEFAULT_ENGINE_CONFIG, ...deps.config };
   }
 
-  /* ════════════════════════════════════════════════════════════════════════
-     PHẦN A — CỬA RA VÀO (network/node.ts gọi vào 4 hàm này)
-     ════════════════════════════════════════════════════════════════════════ */
+  private now(): number {
+    return this.deps.now ? this.deps.now() : Date.now();
+  }
 
+  /* ═══════════════════════════════════════════════════════════════════════
+     PHẦN A — CỬA RA VÀO (network/node.ts gọi các hàm này)
+     ═══════════════════════════════════════════════════════════════════════ */
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.startHeight(this.deps.chain.nextHeight); // bắt đầu làm block kế tiếp
+    this.startHeight(this.deps.chain.nextHeight, true);
+    this.rebroadcastTimer = setInterval(() => this.rebroadcast(), this.cfg.rebroadcastMs);
   }
 
   stop(): void {
     this.running = false;
     this.clearTimers();
+    if (this.rebroadcastTimer) clearInterval(this.rebroadcastTimer);
+    this.rebroadcastTimer = undefined;
   }
 
-  /** Node vừa nhận giao dịch mới → nếu mình là leader thì có việc để làm rồi */
+  get isRunning(): boolean {
+    return this.running;
+  }
+
+  /** Có giao dịch mới trong hàng đợi */
   notifyNewTransaction(): void {
-    if (!this.running || this.phase !== 'propose') return;
-    this.armRoundTimer();
-    if (this.isSelfLeader()) this.scheduleProposal(0);
+    if (!this.running || !this.isValidator() || this.step !== 'propose') return;
+    if (this.isSelfLeader() && !this.ownProposal) this.schedule('build', this.cfg.proposeDelayMs);
+    else this.ensureProposeTimer();
   }
 
-  /** Node vừa tải block từ peer về (đồng bộ) → nhảy tới chiều cao mới */
+  /** Chuỗi đã tiến lên nhờ đồng bộ từ peer */
   notifyChainAdvanced(): void {
     if (!this.running) return;
-    if (this.deps.chain.nextHeight !== this.height) this.startHeight(this.deps.chain.nextHeight);
+    if (this.deps.chain.nextHeight > this.height) this.startHeight(this.deps.chain.nextHeight, false);
   }
 
-  /** Ảnh chụp trạng thái để API `/consensus` trả về */
+  handleProposal(p: Proposal): void {
+    if (!this.running || !p || typeof p !== 'object') return;
+    if (p.height > this.height) return this.bufferFuture({ type: 'proposal', payload: p });
+    if (p.height < this.height || !this.isValidator()) return;
+    if (this.addProposal(p)) this.process();
+  }
+
+  handleVote(v: Vote): void {
+    if (!this.running || !v || typeof v !== 'object') return;
+    if (v.height > this.height) return this.bufferFuture({ type: 'vote', payload: v });
+    if (v.height < this.height || !this.isValidator()) return;
+    if (this.addVote(v)) this.process();
+  }
+
+  /** Ảnh chụp trạng thái cho API / giao diện */
   getState() {
-    const phieuVongNay = this.votes.filter((v) => v.round === this.round);
+    const summarize = (type: VoteType) =>
+      [...this.votes.values()]
+        .filter((v) => v.round === this.round && v.type === type)
+        .map((v) => ({ validator: v.validatorId, blockHash: v.blockHash === NIL ? NIL : v.blockHash.slice(0, 10) }))
+        .sort((a, b) => a.validator.localeCompare(b.validator));
+    const p = this.proposals.get(this.round);
+    const vset = this.vset ?? this.deps.chain.validatorSet;
     return {
       height: this.height,
       round: this.round,
-      phase: this.phase,
-      leader: this.deps.validators.leaderFor(this.height, this.round).id,
+      step: this.step,
+      leader: vset.leaderFor(this.height, this.round).id,
       isLeader: this.isSelfLeader(),
-      quorum: this.deps.validators.quorum,
-      validatorCount: this.deps.validators.size,
-      faultTolerance: this.deps.validators.faultTolerance,
-      proposalHash: this.proposal?.hash ?? null,
-      prevotes: this.summarize(phieuVongNay.filter((v) => v.type === 'prevote')),
-      precommits: this.summarize(phieuVongNay.filter((v) => v.type === 'precommit')),
-      stats: this.stats,
-      history: this.history.slice(-25),
+      isValidator: vset.has(this.deps.selfId),
+      quorum: vset.quorum,
+      validatorCount: vset.size,
+      faultTolerance: vset.faultTolerance,
+      lockedRound: this.lockedRound,
+      lockedBlock: this.lockedBlock?.hash.slice(0, 10) ?? null,
+      validRound: this.validRound,
+      proposal: p ? { blockHash: p.blockHash.slice(0, 10), proposer: p.proposer, polRound: p.polRound, txCount: p.block.transactions.length } : null,
+      prevotes: summarize('prevote'),
+      precommits: summarize('precommit'),
+      stats: { ...this.stats },
+      history: this.history.slice(-40),
     };
   }
 
-  /* ════════════════════════════════════════════════════════════════════════
-     PHẦN B — VÒNG ĐỜI: bắt đầu chiều cao mới → vào vòng → hết giờ thì đổi vòng
-     ════════════════════════════════════════════════════════════════════════ */
-
-  /** Bắt đầu làm block ở chiều cao `height`, luôn khởi động lại từ vòng 0 */
-  private startHeight(height: number): void {
-    this.height = height;
-    this.votes = []; // phiếu của block cũ không còn giá trị
-    this.futureVotes = this.futureVotes.filter((v) => v.height >= height);
-    this.futureProposals = this.futureProposals.filter((b) => b.header.height >= height);
-    this.enterRound(0);
-    this.replayBuffered(); // xử lý các bản tin đã đến sớm
-  }
-
-  /** Vào một vòng bỏ phiếu mới (vòng 0 là bình thường, ≥ 1 là sau view change) */
-  private enterRound(round: number): void {
+  /* ═══════════════════════════════════════════════════════════════════════
+     PHẦN B — VÒNG ĐỜI: chiều cao mới → vòng mới
+     ═══════════════════════════════════════════════════════════════════════ */
+  private startHeight(height: number, restoring: boolean): void {
     this.clearTimers();
+    this.height = height;
+    this.vset = this.deps.chain.validatorSet;
+    this.proposals.clear();
+    this.blocks.clear();
+    this.validity.clear();
+    this.votes.clear();
+    this.ownProposal = undefined;
+    this.ownVotes = [];
+    this.once.clear();
+    this.decided = false;
+    this.lockedRound = -1;
+    this.lockedBlock = undefined;
+    this.validRound = -1;
+    this.validBlock = undefined;
+
+    let startRound = 0;
+    if (restoring) {
+      // Khởi động lại giữa chừng: khôi phục khoá và vòng đã ký gần nhất
+      const lock = this.deps.wal?.load();
+      if (lock && lock.height === height) {
+        this.lockedRound = lock.lockedRound;
+        this.lockedBlock = lock.lockedBlock;
+        this.validRound = lock.validRound;
+        this.validBlock = lock.validBlock;
+        if (lock.lockedBlock) this.blocks.set(lock.lockedBlock.hash, lock.lockedBlock);
+        if (lock.validBlock) this.blocks.set(lock.validBlock.hash, lock.validBlock);
+      }
+      const last = this.deps.signer.lastSigned;
+      if (last && last.height === height) startRound = last.round;
+    }
+
+    if (!this.isValidator()) {
+      this.record('QUAN SÁT', `Block #${height}: node ${this.deps.selfId} không có quyền bỏ phiếu — chỉ đồng bộ chuỗi`);
+      return;
+    }
+    this.startRound(startRound);
+
+    // Bản tin đến sớm của chiều cao này → xử lý ngay
+    const ready = this.future.filter((m) => m.payload.height === height);
+    this.future = this.future.filter((m) => m.payload.height > height);
+    for (const m of ready) {
+      if (m.type === 'proposal') this.addProposal(m.payload);
+      else this.addVote(m.payload);
+    }
+    this.process();
+  }
+
+  private startRound(round: number): void {
     this.round = round;
-    this.phase = 'propose';
-    this.proposal = undefined;
+    this.step = 'propose';
+    this.ownProposal = undefined;
+    const leader = this.vset.leaderFor(this.height, round);
+    const self = leader.id === this.deps.selfId;
+    this.record('VÀO VÒNG', `Block #${this.height} vòng ${round} — leader là ${leader.id}${self ? ' (chính tôi)' : ''}`);
 
-    const leader = this.deps.validators.leaderFor(this.height, round);
-    const laMinh = leader.id === this.deps.self.id;
-    this.record('VÀO VÒNG', `Bắt đầu block #${this.height} vòng ${round} — leader là ${leader.id}${laMinh ? ' (chính tôi)' : ''}`);
-
-    // Chỉ bấm giờ khi thật sự có việc để làm (có giao dịch chờ), tránh việc
-    // mạng rảnh rỗi mà cứ đổi vòng liên tục.
-    if (this.hasWorkToDo()) this.armRoundTimer();
-
-    if (laMinh) this.scheduleProposal(this.config.proposeDelayMs);
+    if (self) {
+      if (this.validBlock) this.propose(this.validBlock, this.validRound); // BẮT BUỘC đề xuất lại block hợp lệ
+      else if (this.hasWork()) this.schedule('build', this.cfg.proposeDelayMs);
+      // không có việc → chờ giao dịch (notifyNewTransaction sẽ đánh thức)
+    } else {
+      this.ensureProposeTimer();
+    }
   }
 
-  private hasWorkToDo(): boolean {
-    return this.config.allowEmptyBlocks || this.deps.mempool.size() > 0;
+  /** Có lý do để chờ đề xuất không? (mạng rảnh hoàn toàn thì không bấm giờ, không đổi leader vô ích) */
+  private hasWork(): boolean {
+    return this.cfg.createEmptyBlocks || this.deps.mempool.size() > 0 || !!this.validBlock;
   }
 
-  /** Bấm đồng hồ đếm ngược cho vòng hiện tại */
-  private armRoundTimer(): void {
-    if (this.roundTimer) return; // đã bấm rồi
+  private ensureProposeTimer(): void {
+    if (this.step !== 'propose') return;
+    const activity = [...this.votes.values()].some((v) => v.round === this.round) || this.proposals.has(this.round);
+    if (this.hasWork() || activity) this.schedule('propose', this.cfg.timeoutProposeMs + this.round * this.cfg.timeoutDeltaMs);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     PHẦN C — ① ĐỀ XUẤT
+     ═══════════════════════════════════════════════════════════════════════ */
+  private buildAndPropose(): void {
+    if (!this.running || this.step !== 'propose' || !this.isSelfLeader() || this.ownProposal) return;
+    if (this.validBlock) return this.propose(this.validBlock, this.validRound);
+    const { block, rejected } = this.deps.chain.buildBlock({
+      round: this.round,
+      proposer: this.deps.selfId,
+      privateKey: this.deps.signer.key.privateKey,
+      candidates: this.deps.mempool.reap(this.deps.chain.genesis.params.maxTxPerBlock),
+      now: this.now(),
+    });
+    if (rejected.length) this.deps.mempool.update([]); // dọn giao dịch không còn hợp lệ
+    if (block.transactions.length === 0 && !this.cfg.createEmptyBlocks) return; // không còn gì để đóng
+    this.propose(block, -1);
+  }
+
+  private propose(block: Block, polRound: number): void {
+    const base = { chainId: this.deps.chain.chainId, height: this.height, round: this.round, polRound, blockHash: block.hash, proposer: this.deps.selfId };
+    let signature: string;
+    try {
+      signature = this.deps.signer.sign(this.height, this.round, 'proposal', proposalSignBytes(base));
+    } catch (e) {
+      this.record('TỪ CHỐI KÝ', (e as Error).message);
+      return;
+    }
+    const p: Proposal = { ...base, signature, block };
+    this.ownProposal = p;
+    this.record(
+      '① ĐỀ XUẤT',
+      polRound >= 0
+        ? `Tôi là leader → đề xuất LẠI block ${short(block.hash)} (đã đạt 2/3 prevote ở vòng ${polRound})`
+        : `Tôi là leader → đóng ${block.transactions.length} giao dịch thành block #${this.height} (${short(block.hash)}), ký và phát cho cả mạng`,
+    );
+    this.deps.broadcast({ type: 'proposal', payload: p });
+    this.addProposal(p);
+    this.process();
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     PHẦN D — NHẬN BẢN TIN
+     ═══════════════════════════════════════════════════════════════════════ */
+  private addProposal(p: Proposal): boolean {
+    const err = verifyProposal(p, this.vset, this.deps.chain.chainId);
+    if (err) {
+      this.stats.rejectedMessages++;
+      this.record('LOẠI ĐỀ XUẤT', err);
+      return false;
+    }
+    const existing = this.proposals.get(p.round);
+    if (existing) {
+      if (existing.blockHash !== p.blockHash) {
+        this.stats.equivocations++;
+        this.record('⚠ GIAN LẬN', `Leader ${p.proposer} gửi 2 đề xuất khác nhau ở vòng ${p.round} — chỉ giữ đề xuất đầu`);
+      }
+      return false;
+    }
+    this.proposals.set(p.round, p);
+    this.blocks.set(p.blockHash, p.block);
+    if (p.round === this.round) this.ensureProposeTimer();
+    return true;
+  }
+
+  private addVote(v: Vote): boolean {
+    const err = verifyVote(v, this.vset, this.deps.chain.chainId);
+    if (err) {
+      this.stats.rejectedMessages++;
+      this.record('LOẠI PHIẾU', `Phiếu từ "${String(v?.validatorId)}": ${err}`);
+      return false;
+    }
+    const key = `${v.round}:${v.type}:${v.validatorId}`;
+    const existing = this.votes.get(key);
+    if (existing) {
+      if (existing.blockHash !== v.blockHash) {
+        this.stats.equivocations++;
+        this.record('⚠ GIAN LẬN', `${v.validatorId} ký 2 phiếu ${v.type} khác nhau ở vòng ${v.round} — chỉ tính phiếu đầu`);
+      }
+      return false;
+    }
+    this.votes.set(key, v);
+    if (v.validatorId !== this.deps.selfId) this.stats.votesReceived++;
+    if (v.round === this.round) this.ensureProposeTimer();
+    return true;
+  }
+
+  private bufferFuture(m: ConsensusMessage): void {
+    if (this.future.length < 2000) this.future.push(m);
+    this.deps.requestSync?.(); // có người đã ở chiều cao cao hơn → có thể mình đang tụt hậu
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     PHẦN E — CÁC QUY TẮC (chạy lại mỗi khi có bản tin mới hoặc hết giờ)
+     ═══════════════════════════════════════════════════════════════════════ */
+  private process(): void {
+    if (this.processing) {
+      this.dirty = true; // đang xử lý dở → đánh dấu để vòng lặp ngoài chạy lại
+      return;
+    }
+    this.processing = true;
+    try {
+      let guard = 0;
+      do {
+        this.dirty = false;
+        while (this.running && !this.decided && this.applyRules() && guard++ < 50);
+      } while (this.dirty && this.running && !this.decided && guard++ < 50);
+    } finally {
+      this.processing = false;
+    }
+  }
+
+  /** Áp dụng MỘT quy tắc thoả mãn; trả về true nếu trạng thái thay đổi */
+  private applyRules(): boolean {
+    const r = this.round;
+    const q = this.vset.quorum;
+
+    // ④ CHỐT: ≥ 2/3 precommit cho cùng block ở BẤT KỲ vòng nào
+    for (const rr of this.roundsWith('precommit')) {
+      const hash = majorityBlock(this.votesOf(rr, 'precommit'), q);
+      if (!hash) continue;
+      const block = this.blocks.get(hash);
+      if (!block) {
+        if (this.first(`missing:${hash}`)) {
+          this.record('CHỜ ĐỒNG BỘ', `Mạng đã chốt block ${short(hash)} nhưng tôi chưa nhận được nội dung — tải từ peer`);
+          this.deps.requestSync?.();
+        }
+        continue;
+      }
+      // Không kiểm tra đồng hồ ở đây: 2/3 mạng đã cam kết thì chốt (commitBlock vẫn kiểm đủ luật)
+      if (this.first(`decide:${hash}`)) {
+        this.decide(block, rr);
+        return true;
+      }
+    }
+
+    // ⏩ NHẢY VÒNG: f+1 validator đã ở vòng cao hơn ⇒ ít nhất 1 người trung thực đã sang đó
+    const skip = this.findSkipRound();
+    if (skip > r) {
+      this.record('⏩ NHẢY VÒNG', `Thấy ${this.vset.faultTolerance + 1}+ validator đã ở vòng ${skip} → nhảy theo`);
+      this.startRound(skip);
+      return true;
+    }
+
+    const p = this.proposals.get(r);
+
+    // ② PREVOTE theo đề xuất của vòng hiện tại
+    if (this.step === 'propose' && p) {
+      if (p.polRound === -1) {
+        const why = this.isValid(p.block);
+        const lockedOk = this.lockedRound === -1 || this.lockedBlock?.hash === p.blockHash;
+        if (why === null && lockedOk) {
+          this.record('② PREVOTE', `Block ${short(p.blockHash)} của ${p.proposer} HỢP LỆ → ký phiếu đồng ý`);
+          this.prevote(p.blockHash);
+        } else {
+          this.record('② PHIẾU TRẮNG', why ? `Từ chối block: ${why}` : `Đang khoá block ${short(this.lockedBlock!.hash)} từ vòng ${this.lockedRound} → không bầu block khác`);
+          this.prevote(NIL);
+        }
+        return true;
+      }
+      if (p.polRound < r && this.countFor(p.polRound, 'prevote', p.blockHash) >= q) {
+        const why = this.isValid(p.block);
+        const lockedOk = this.lockedRound <= p.polRound || this.lockedBlock?.hash === p.blockHash;
+        if (why === null && lockedOk) {
+          this.record('② PREVOTE', `Block ${short(p.blockHash)} đã có 2/3 prevote ở vòng ${p.polRound} (mới hơn khoá của tôi) → đồng ý`);
+          this.prevote(p.blockHash);
+        } else {
+          this.record('② PHIẾU TRẮNG', why ? `Từ chối block: ${why}` : `Khoá của tôi (vòng ${this.lockedRound}) mới hơn bằng chứng vòng ${p.polRound}`);
+          this.prevote(NIL);
+        }
+        return true;
+      }
+    }
+
+    // Thấy 2/3 prevote (lẫn lộn) lần đầu → bấm giờ chờ prevote
+    if (this.step === 'prevote' && this.countAny(r, 'prevote') >= q && this.first(`prevoteWait:${r}`))
+      this.schedule('prevote', this.cfg.timeoutPrevoteMs + r * this.cfg.timeoutDeltaMs);
+
+    // ③ PRECOMMIT + KHOÁ: ≥ 2/3 prevote cho block của đề xuất vòng này
+    if (p && (this.step === 'prevote' || this.step === 'precommit') && this.countFor(r, 'prevote', p.blockHash) >= q) {
+      if (this.isValid(p.block) === null && this.first(`polka:${r}`)) {
+        if (this.step === 'prevote') {
+          this.lockedBlock = p.block;
+          this.lockedRound = r;
+          this.record('③ PRECOMMIT', `Đếm được ≥ ${q}/${this.vset.size} prevote cho block ${short(p.blockHash)} → KHOÁ block này và ký precommit`);
+          this.precommit(p.blockHash);
+        }
+        this.validBlock = p.block;
+        this.validRound = r;
+        this.saveLock();
+        return true;
+      }
+    }
+
+    // ≥ 2/3 prevote NIL → precommit NIL
+    if (this.step === 'prevote' && this.countFor(r, 'prevote', NIL) >= q) {
+      this.record('③ PRECOMMIT NIL', `≥ ${q} validator bầu NIL ở vòng ${r} → precommit NIL`);
+      this.precommit(NIL);
+      return true;
+    }
+
+    // Thấy 2/3 precommit (lẫn lộn) lần đầu → bấm giờ, hết giờ thì sang vòng mới
+    if (this.countAny(r, 'precommit') >= q && this.first(`precommitWait:${r}`))
+      this.schedule('precommit', this.cfg.timeoutPrecommitMs + r * this.cfg.timeoutDeltaMs);
+
+    return false;
+  }
+
+  /** ④ Chốt block với bằng chứng là các phiếu precommit của vòng rr */
+  private decide(block: Block, rr: number): void {
+    const commitVotes = this.votesOf(rr, 'precommit')
+      .filter((v) => v.blockHash === block.hash)
+      .sort((a, b) => a.validatorId.localeCompare(b.validatorId));
+    const err = this.deps.chain.commitBlock({ ...block, commitVotes });
+    if (err) {
+      if (this.deps.chain.nextHeight > this.height) return this.startHeight(this.deps.chain.nextHeight, false); // đã có từ đồng bộ
+      this.record('CHỐT THẤT BẠI', err);
+      return;
+    }
+    this.decided = true;
+    this.step = 'commit';
+    this.clearTimers();
+    this.stats.blocksCommitted++;
+    this.deps.mempool.update(block.transactions);
+    this.record(
+      '④ CHỐT BLOCK ✔',
+      `Đủ ${commitVotes.length}/${this.vset.size} precommit (vòng ${rr}) → block #${block.header.height} (${short(block.hash)}) vào chuỗi cùng ${block.transactions.length} giao dịch`,
+    );
+    const t = setTimeout(() => {
+      this.timers.delete(t);
+      if (this.running && this.deps.chain.nextHeight > this.height) this.startHeight(this.deps.chain.nextHeight, false);
+    }, this.cfg.commitDelayMs);
+    this.timers.add(t);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     PHẦN F — HẾT GIỜ
+     ═══════════════════════════════════════════════════════════════════════ */
+  private schedule(kind: TimeoutKind, ms: number): void {
     const height = this.height;
     const round = this.round;
-    this.roundTimer = setTimeout(() => this.onRoundTimeout(height, round), this.config.roundTimeoutMs);
+    const key = `${kind}:${height}:${round}`;
+    if (this.armed.has(key)) return;
+    this.armed.add(key);
+    const t = setTimeout(() => {
+      this.timers.delete(t);
+      this.armed.delete(key);
+      if (this.running && height === this.height && round === this.round && !this.decided) this.onTimeout(kind);
+    }, ms);
+    this.timers.add(t);
+  }
+
+  private onTimeout(kind: TimeoutKind): void {
+    const r = this.round;
+    if (kind === 'build') return this.buildAndPropose();
+    if (kind === 'propose' && this.step === 'propose') {
+      this.record('⏰ HẾT GIỜ', `Không nhận được đề xuất hợp lệ từ ${this.vset.leaderFor(this.height, r).id} → bầu NIL`);
+      this.prevote(NIL);
+    } else if (kind === 'prevote' && this.step === 'prevote') {
+      this.record('⏰ HẾT GIỜ', `Prevote không thống nhất ở vòng ${r} → precommit NIL`);
+      this.precommit(NIL);
+    } else if (kind === 'precommit') {
+      const oldLeader = this.vset.leaderFor(this.height, r).id;
+      const newLeader = this.vset.leaderFor(this.height, r + 1).id;
+      this.stats.viewChanges++;
+      this.record('⏰ ĐỔI LEADER', `Vòng ${r} không chốt được block → sang vòng ${r + 1}, quyền đề xuất chuyển từ ${oldLeader} sang ${newLeader}`);
+      this.startRound(r + 1);
+    } else {
+      return;
+    }
+    this.process();
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     PHẦN G — Tiện ích
+     ═══════════════════════════════════════════════════════════════════════ */
+  private prevote(blockHash: string): void {
+    this.step = 'prevote';
+    this.castVote('prevote', blockHash);
+  }
+
+  private precommit(blockHash: string): void {
+    this.step = 'precommit';
+    this.castVote('precommit', blockHash);
+  }
+
+  private castVote(type: VoteType, blockHash: string): void {
+    const base = { chainId: this.deps.chain.chainId, type, height: this.height, round: this.round, blockHash, validatorId: this.deps.selfId };
+    let signature: string;
+    try {
+      signature = this.deps.signer.sign(this.height, this.round, type, voteSignBytes(base));
+    } catch (e) {
+      this.record('TỪ CHỐI KÝ', (e as Error).message);
+      return;
+    }
+    const vote: Vote = { ...base, signature };
+    this.ownVotes.push(vote);
+    this.deps.broadcast({ type: 'vote', payload: vote });
+    this.addVote(vote); // phiếu của mình cũng được tính
+  }
+
+  /** Gửi lại đề xuất và phiếu của mình ở vòng hiện tại — bù cho bản tin bị rơi */
+  private rebroadcast(): void {
+    if (!this.running || this.decided) return;
+    if (this.ownProposal && this.ownProposal.round === this.round) this.deps.broadcast({ type: 'proposal', payload: this.ownProposal });
+    for (const v of this.ownVotes) if (v.round === this.round) this.deps.broadcast({ type: 'vote', payload: v });
+  }
+
+  private isValid(block: Block): string | null {
+    const cached = this.validity.get(block.hash);
+    if (cached !== undefined) return cached;
+    const err = this.deps.chain.validateCandidate(block, { checkClock: true, now: this.now(), maxClockDriftMs: this.cfg.maxClockDriftMs });
+    if (!err?.startsWith('Timestamp ở tương lai')) this.validity.set(block.hash, err); // lỗi đồng hồ có thể tự hết → không nhớ
+    return err;
+  }
+
+  private votesOf(round: number, type: VoteType): Vote[] {
+    return [...this.votes.values()].filter((v) => v.round === round && v.type === type);
+  }
+
+  private countFor(round: number, type: VoteType, blockHash: string): number {
+    return tally(this.votesOf(round, type)).get(blockHash)?.size ?? 0;
+  }
+
+  private countAny(round: number, type: VoteType): number {
+    return new Set(this.votesOf(round, type).map((v) => v.validatorId)).size;
+  }
+
+  private roundsWith(type: VoteType): number[] {
+    return [...new Set([...this.votes.values()].filter((v) => v.type === type).map((v) => v.round))];
+  }
+
+  private findSkipRound(): number {
+    const senders = new Map<number, Set<string>>();
+    const add = (round: number, id: string) => {
+      if (round <= this.round) return;
+      if (!senders.has(round)) senders.set(round, new Set());
+      senders.get(round)!.add(id);
+    };
+    for (const v of this.votes.values()) add(v.round, v.validatorId);
+    for (const p of this.proposals.values()) add(p.round, p.proposer);
+    let best = -1;
+    for (const [round, ids] of senders) if (ids.size >= this.vset.faultTolerance + 1 && round > best) best = round;
+    return best;
+  }
+
+  private first(key: string): boolean {
+    if (this.once.has(key)) return false;
+    this.once.add(key);
+    return true;
+  }
+
+  private isValidator(): boolean {
+    return !!this.vset && this.vset.has(this.deps.selfId);
+  }
+
+  private isSelfLeader(): boolean {
+    return !!this.vset && this.vset.isLeader(this.deps.selfId, this.height, this.round);
+  }
+
+  private saveLock(): void {
+    this.deps.wal?.save({
+      height: this.height,
+      lockedRound: this.lockedRound,
+      lockedBlock: this.lockedBlock,
+      validRound: this.validRound,
+      validBlock: this.validBlock,
+    });
   }
 
   private clearTimers(): void {
-    if (this.roundTimer) clearTimeout(this.roundTimer);
-    if (this.proposeTimer) clearTimeout(this.proposeTimer);
-    this.roundTimer = undefined;
-    this.proposeTimer = undefined;
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
+    this.armed.clear();
   }
 
-  /** ⏰ HẾT GIỜ → VIEW CHANGE: tăng vòng để đổi sang leader khác */
-  private onRoundTimeout(height: number, round: number): void {
-    this.roundTimer = undefined;
-    if (!this.running || this.height !== height || this.round !== round) return; // đã đi tiếp rồi
-    if (this.phase === 'commit') return; // đã chốt xong rồi
-
-    const leaderCu = this.deps.validators.leaderFor(height, round).id;
-    const leaderMoi = this.deps.validators.leaderFor(height, round + 1).id;
-    this.stats.viewChanges++;
-    this.record(
-      '⏰ ĐỔI LEADER',
-      `Hết ${this.config.roundTimeoutMs}ms mà chưa chốt được block — nghi ngờ ${leaderCu} có vấn đề, chuyển quyền đề xuất sang ${leaderMoi}`,
-      { leaderCu, leaderMoi },
-    );
-    this.enterRound(round + 1);
-  }
-
-  /* ════════════════════════════════════════════════════════════════════════
-     PHẦN C — ① PHA ĐỀ XUẤT (chỉ leader chạy phần này)
-     ════════════════════════════════════════════════════════════════════════ */
-
-  private isSelfLeader(): boolean {
-    return this.deps.validators.isLeader(this.deps.self.id, this.height, this.round);
-  }
-
-  private scheduleProposal(delayMs: number): void {
-    if (this.proposeTimer) return;
-    this.proposeTimer = setTimeout(() => {
-      this.proposeTimer = undefined;
-      this.tryPropose();
-    }, delayMs);
-  }
-
-  private tryPropose(): void {
-    if (!this.running || this.phase !== 'propose' || !this.isSelfLeader()) return;
-
-    // Bước 1: lấy giao dịch từ phòng chờ
-    const transactions = this.deps.mempool.take(this.config.maxTxPerBlock);
-    if (transactions.length === 0 && !this.config.allowEmptyBlocks) {
-      this.scheduleProposal(this.config.proposeDelayMs); // chưa có gì để đóng → chờ tiếp
-      return;
-    }
-
-    // Bước 2: đóng gói thành block, nối vào cuối chuỗi hiện tại
-    const block = createBlock({
-      height: this.height,
-      prevHash: this.deps.chain.latestHash,
-      transactions,
-      proposer: this.deps.self.id,
-      round: this.round,
-    });
-
-    // Bước 3: tự kiểm tra block của mình trước khi làm phiền cả mạng
-    const loi = this.deps.chain.validateCandidate(block, false); // false = chưa cần phiếu
-    if (loi) {
-      this.record('ĐỀ XUẤT LỖI', `Không tạo được block hợp lệ: ${loi}`, { loi });
-      this.deps.mempool.prune();
-      this.scheduleProposal(this.config.proposeDelayMs);
-      return;
-    }
-
-    // Bước 4: phát cho cả mạng, đồng thời tự mình cũng xử lý như mọi validator khác
-    this.record(
-      '① ĐỀ XUẤT',
-      `Tôi là leader → gom ${transactions.length} giao dịch, tạo block #${this.height} (hash ${short(block.hash)}) và phát cho cả mạng`,
-      { blockHash: short(block.hash), soGiaoDich: transactions.length },
-    );
-    this.deps.broadcast({ type: 'proposal', payload: block });
-    this.handleProposal(block);
-  }
-
-  /* ════════════════════════════════════════════════════════════════════════
-     PHẦN D — ② PHA PREVOTE (mọi validator chạy, kể cả leader)
-     ════════════════════════════════════════════════════════════════════════ */
-
-  /** Nhận được block đề xuất → kiểm tra → bỏ phiếu vòng 1 */
-  handleProposal(block: Block): void {
-    if (!this.running || !block?.header) return;
-
-    // Block cho chiều cao tương lai → cất đi, xử lý sau (bản tin đến sớm)
-    if (block.header.height > this.height) {
-      this.futureProposals.push(block);
-      return;
-    }
-    if (block.header.height < this.height) return; // block cũ, bỏ qua
-
-    // Người khác đã sang vòng mới → mình đi theo cho kịp
-    if (block.header.round > this.round) this.enterRound(block.header.round);
-    if (block.header.round < this.round) return; // đề xuất của vòng đã qua
-    if (this.phase !== 'propose') return;        // vòng này mình đã bỏ phiếu rồi
-
-    this.armRoundTimer();
-
-    // KIỂM TRA BLOCK — đây là lúc mỗi validator "tự thẩm định", không tin leader
-    const loi = this.deps.chain.validateCandidate(block, false);
-    const dungLeader = this.deps.validators.isLeader(block.header.proposer, block.header.height, block.header.round);
-
-    if (loi || !dungLeader) {
-      // ❌ Block có vấn đề → bỏ PHIẾU TRẮNG.
-      // Vì sao vẫn bỏ phiếu chứ không im lặng? Để mạng biết "tôi còn sống
-      // nhưng tôi không đồng ý" — khác hẳn với việc node đã chết.
-      this.phase = 'prevote';
-      this.record('② PHIẾU TRẮNG', `Từ chối block vì: ${loi ?? 'người đề xuất không phải leader của vòng này'}`, { loi });
-      this.castVote('prevote', NIL);
-      return;
-    }
-
-    // ✔ Block hợp lệ → bỏ phiếu đồng ý
-    this.proposal = block;
-    this.phase = 'prevote';
-    this.record(
-      '② PREVOTE',
-      `Đã kiểm tra block ${short(block.hash)} của ${block.header.proposer}: HỢP LỆ → tôi ký phiếu đồng ý`,
-      { blockHash: short(block.hash), proposer: block.header.proposer },
-    );
-    this.castVote('prevote', block.hash);
-  }
-
-  /* ════════════════════════════════════════════════════════════════════════
-     PHẦN E — ③ PRECOMMIT và ④ COMMIT (kích hoạt mỗi khi nhận thêm phiếu)
-     ════════════════════════════════════════════════════════════════════════ */
-
-  /** Nhận một lá phiếu từ validator khác (hoặc của chính mình) */
-  handleVote(vote: Vote): void {
-    if (!this.running || !vote) return;
-
-    // ① Phiếu thật hay giả?
-    const loi = verifyVote(vote, this.deps.validators);
-    if (loi) {
-      this.stats.rejectedVotes++;
-      this.record('PHIẾU BỊ LOẠI', `Loại một phiếu từ "${vote?.validatorId}" vì: ${loi}`, { loi });
-      return;
-    }
-
-    // ② Phiếu của block tương lai → cất đi dùng sau
-    if (vote.height > this.height) {
-      this.futureVotes.push(vote);
-      return;
-    }
-    if (vote.height !== this.height) return; // phiếu của block cũ
-
-    // ③ CHỐNG BỎ PHIẾU HAI LẦN: mỗi validator, mỗi loại phiếu, mỗi vòng → 1 phiếu
-    const daCo = this.votes.find(
-      (v) => v.type === vote.type && v.round === vote.round && v.validatorId === vote.validatorId,
-    );
-    if (daCo) {
-      if (daCo.blockHash !== vote.blockHash) {
-        // Cùng một validator ký hai phiếu khác nhau → đây là hành vi gian lận rõ ràng
-        this.record('⚠ GIAN LẬN', `Phát hiện ${vote.validatorId} bỏ 2 phiếu ${vote.type} khác nhau trong cùng một vòng — chỉ tính phiếu đầu`, {
-          validator: vote.validatorId,
-        });
-      }
-      return;
-    }
-
-    this.votes.push(vote);
-    this.stats.votesReceived++;
-    this.armRoundTimer();
-
-    // ④ Có phiếu mới → đếm lại xem đã đủ ngưỡng chưa
-    this.checkThresholds();
-  }
-
-  /** ĐẾM PHIẾU: đủ 2/3 prevote thì precommit; đủ 2/3 precommit thì chốt */
-  private checkThresholds(): void {
-    const quorum = this.deps.validators.quorum;
-    const phieuVongNay = this.votes.filter((v) => v.round === this.round);
-    const prevotes = phieuVongNay.filter((v) => v.type === 'prevote');
-    const precommits = phieuVongNay.filter((v) => v.type === 'precommit');
-
-    // ③ Đủ 2/3 phiếu prevote cho CÙNG một block → chuyển sang precommit
-    if (this.phase === 'prevote') {
-      const ketQua = tallyVotes(prevotes, quorum);
-      if (ketQua && this.proposal?.hash === ketQua.blockHash) {
-        this.phase = 'precommit';
-        this.record(
-          '③ PRECOMMIT',
-          `Đã đếm được ${ketQua.count}/${this.deps.validators.size} phiếu prevote cho block ${short(ketQua.blockHash)} (cần ${quorum}) → tôi cam kết bằng phiếu precommit`,
-          { blockHash: short(ketQua.blockHash), soPhieu: `${ketQua.count}/${this.deps.validators.size}` },
-        );
-        this.castVote('precommit', ketQua.blockHash);
-      }
-    }
-
-    // ④ Đủ 2/3 phiếu precommit → CHỐT BLOCK
-    if (this.phase === 'precommit') {
-      const ketQua = tallyVotes(precommits, quorum);
-      if (ketQua) this.commit(ketQua.blockHash, precommits);
-    }
-  }
-
-  /** ④ CHỐT: đính phiếu vào block làm bằng chứng rồi nối vào chuỗi */
-  private commit(blockHash: string, precommits: Vote[]): void {
-    // Trường hợp hiếm: đủ phiếu nhưng mình chưa nhận được block (mạng trễ)
-    // → không tự bịa ra block, cứ để cơ chế đồng bộ kéo về sau.
-    if (!this.proposal || this.proposal.hash !== blockHash) {
-      this.record('CHỜ ĐỒNG BỘ', `Đủ phiếu cho block ${short(blockHash)} nhưng tôi chưa nhận được block đó — sẽ tải về khi đồng bộ`);
-      return;
-    }
-
-    // Đính BẰNG CHỨNG ĐỒNG THUẬN vào block
-    const block: Block = {
-      ...this.proposal,
-      commitVotes: precommits.filter((v) => v.blockHash === blockHash),
-    };
-
-    const loi = this.deps.chain.addBlock(block); // cửa kiểm tra cuối cùng
-    if (loi) {
-      this.record('CHỐT THẤT BẠI', `Chuỗi từ chối block: ${loi}`, { loi });
-      this.enterRound(this.round + 1);
-      return;
-    }
-
-    this.phase = 'commit';
-    this.clearTimers();
-    this.deps.mempool.remove(block.transactions); // giao dịch đã xác nhận → rời phòng chờ
-    this.deps.mempool.prune();
-    this.stats.blocksCommitted++;
-    this.record(
-      '④ CHỐT BLOCK ✔',
-      `Đủ ${block.commitVotes.length}/${this.deps.validators.size} phiếu precommit → block #${block.header.height} (${short(block.hash)}) chính thức vào chuỗi cùng ${block.transactions.length} giao dịch`,
-      { blockHash: short(block.hash), soGiaoDich: block.transactions.length, soPhieuCommit: block.commitVotes.length },
-    );
-
-    // Nghỉ một nhịp rồi bắt đầu block tiếp theo
-    setTimeout(() => {
-      if (this.running) this.startHeight(this.deps.chain.nextHeight);
-    }, 200);
-  }
-
-  /* ════════════════════════════════════════════════════════════════════════
-     PHẦN F — Tiện ích nội bộ
-     ════════════════════════════════════════════════════════════════════════ */
-
-  /** Ký một lá phiếu, phát cho cả mạng, và tự đếm phiếu của chính mình */
-  private castVote(type: VoteType, blockHash: string): void {
-    const vote = createVote({
-      type,
-      height: this.height,
-      round: this.round,
-      blockHash,
-      validatorId: this.deps.self.id,
-      publicKey: this.deps.self.publicKey,
-      privateKey: this.deps.privateKey,
-    });
-    this.deps.broadcast({ type: 'vote', payload: vote });
-    this.handleVote(vote); // phiếu của mình cũng phải được tính
-  }
-
-  /** Lấy các bản tin đã đến sớm ra xử lý khi tới đúng chiều cao của chúng */
-  private replayBuffered(): void {
-    const proposals = this.futureProposals.filter((b) => b.header.height === this.height);
-    this.futureProposals = this.futureProposals.filter((b) => b.header.height !== this.height);
-    for (const block of proposals) this.handleProposal(block);
-
-    const votes = this.futureVotes.filter((v) => v.height === this.height);
-    this.futureVotes = this.futureVotes.filter((v) => v.height !== this.height);
-    for (const vote of votes) this.handleVote(vote);
-  }
-
-  private summarize(votes: Vote[]) {
-    return {
-      total: votes.length,
-      chiTiet: votes.map((v) => ({ validator: v.validatorId, bauCho: v.blockHash === NIL ? 'PHIẾU TRẮNG' : short(v.blockHash) })),
-    };
-  }
-
-  private record(event: string, moTa: string, detail?: Record<string, unknown>): void {
-    this.history.push({ at: Date.now(), event, moTa, height: this.height, round: this.round, detail });
-    if (this.history.length > 200) this.history.shift();
-    this.deps.log(event, moTa, detail);
+  private record(event: string, message: string): void {
+    this.history.push({ at: this.now(), event, message, height: this.height, round: this.round });
+    if (this.history.length > 300) this.history.shift();
+    this.deps.log(event, message);
   }
 }
 
-/** Rút gọn hash cho dễ đọc khi in ra màn hình */
 function short(hash: string): string {
   return hash.slice(0, 10);
 }

@@ -1,429 +1,362 @@
 # Kiến trúc hệ thống Blockchain-TLU
 
-Tài liệu này mô tả toàn bộ kiến trúc hiện tại của mã nguồn **Blockchain-TLU** thông qua các sơ đồ trực quan (Mermaid) bám sát từng module, lớp, hàm và luồng dữ liệu đang chạy trong code.
+Mạng thanh toán liên ngân hàng xuyên biên giới trên một blockchain liên minh: mỗi NHTW vận hành một
+validator, các NHTM giao dịch trên sổ cái chung, mọi block cần chữ ký của ≥ 2/3 validator.
+Báo cáo đầy đủ ở [`report/baocao.md`](../report/baocao.md). Tài liệu này là bản tra cứu cho lập trình viên.
 
 ---
 
-## 1. Kiến trúc tổng thể: Mạng 4 node & 4 tầng chức năng
-
-Hệ thống gồm **4 node validator độc lập** (`v1`–`v4`, chạy tại `127.0.0.1:4001`–`4004`), không có máy chủ trung tâm. Mỗi node tự chứa đầy đủ 4 tầng phần mềm và giao tiếp với nhau qua HTTP/JSON (`POST /p2p/message`, `GET /status`, `GET /p2p/blocks`).
+## 1. Mô hình triển khai
 
 ```mermaid
 flowchart TB
-    User["Người dùng / CLI (src/cli/index.ts)"]
-    User -->|"Ký tx tại máy bằng Ed25519 -> POST /tx, GET /chain, /verify..."| API
-
-    subgraph Node1["Node v1 (127.0.0.1:4001)"]
-        API["REST API (src/network/api.ts)"]
-        NodeCore["BlockchainNode (src/network/node.ts)"]
-        P2P["P2PNetwork (src/network/p2p.ts)"]
-
-        subgraph LayerWallet["Tầng Ví & Trạng thái (TV2)"]
-            Tx["Transaction & Keys (keys.ts, transaction.ts)"]
-            Mempool["Mempool (mempool.ts)"]
-            State["WorldState (state.ts)"]
-        end
-
-        subgraph LayerConsensus["Tầng Đồng thuận (TV3 + TV1)"]
-            Engine["ConsensusEngine (engine.ts)"]
-            Vote["Vote & Tally (vote.ts)"]
-            VSet["ValidatorSet (validatorSet.ts)"]
-        end
-
-        subgraph LayerCore["Tầng Core Chuỗi khối (TV1)"]
-            Chain["Blockchain (blockchain.ts)"]
-            Block["Block & Merkle & Hash (block.ts, merkle.ts, hash.ts)"]
-        end
-
-        API --> NodeCore
-        NodeCore --> Mempool
-        NodeCore --> Engine
-        NodeCore --> Chain
-        NodeCore --> P2P
-        Engine --> Vote
-        Engine --> VSet
-        Engine --> Mempool
-        Engine --> Chain
-        Mempool --> State
-        Mempool --> Tx
-        Chain --> Block
-        Chain --> State
-        Chain --> VSet
-        Chain --> Vote
-    end
-
-    Node2["Node v2 (127.0.0.1:4002)"]
-    Node3["Node v3 (127.0.0.1:4003)"]
-    Node4["Node v4 (127.0.0.1:4004)"]
-
-    P2P <-->|"HTTP POST /p2p/message & GET /p2p/blocks"| Node2
-    P2P <-->|"HTTP POST /p2p/message & GET /p2p/blocks"| Node3
-    P2P <-->|"HTTP POST /p2p/message & GET /p2p/blocks"| Node4
+  bvn["Hệ thống lõi<br/>NHTM Việt Nam"] -->|"REST API"| nvn["Validator vn<br/>NHTW Việt Nam :4001"]
+  bth["Hệ thống lõi<br/>NHTM Thái Lan"] -->|"REST API"| nth["Validator th<br/>NHTW Thái Lan :4002"]
+  bsg["Hệ thống lõi<br/>NHTM Singapore"] -->|"REST API"| nsg["Validator sg<br/>NHTW Singapore :4003"]
+  bmy["Hệ thống lõi<br/>NHTM Malaysia"] -->|"REST API"| nmy["Validator my<br/>NHTW Malaysia :4004"]
+  nvn <--> p2p(["P2P HTTP — đề xuất, phiếu, giao dịch đều có chữ ký node"])
+  nth <--> p2p
+  nsg <--> p2p
+  nmy <--> p2p
+  p2p -.->|"đồng bộ block"| aud["auditor :4005<br/>node quan sát (kiểm toán)"]
 ```
 
-### Phân chia trách nhiệm theo 4 thành viên
-
-| Tầng | Phụ trách | Các file chính |
+| Vai trò | Ví / khoá | Quyền trên chuỗi |
 |---|---|---|
-| **Core & ValidatorSet** | TV1 — Nguyễn Hồng Phúc | `src/types.ts`, `src/core/hash.ts`, `src/core/merkle.ts`, `src/core/block.ts`, `src/core/blockchain.ts`, `src/consensus/validatorSet.ts` |
-| **Ví, Giao dịch & CLI** | TV2 — Nguyễn Hải Ninh | `src/wallet/keys.ts`, `src/wallet/transaction.ts`, `src/wallet/state.ts`, `src/wallet/mempool.ts`, `src/config/genesis.ts`, `src/cli/index.ts` |
-| **Đồng thuận bỏ phiếu** | TV3 — Nguyễn Hữu Quân | `src/consensus/vote.ts`, `src/consensus/engine.ts` |
-| **Mạng P2P & Vận hành** | TV4 — Trần Văn Hồng Quân | `src/network/p2p.ts`, `src/network/node.ts`, `src/network/api.ts`, `src/main.ts`, `src/demo.ts`, `scripts/*.sh` |
+| NHTW (`cb-vn`, `cb-th`, `cb-sg`, `cb-my`) | `testnet/wallets/cb-*.json` | Phát hành (`mint`), thu hồi (`burn`) **đồng tiền của nước mình**; chuyển tiền |
+| NHTM (`bank-vn`, `bank-th`, …) | `testnet/wallets/bank-*.json` | Chuyển tiền, chào/chấp nhận/huỷ hoán đổi PvP. Muốn rút dự trữ thì chuyển token về NHTW để NHTW thu hồi |
+| Validator (`vn`, `th`, `sg`, `my`) | `testnet/nodes/<id>/node-key.json` | Đề xuất block, bỏ phiếu; đề xuất và biểu quyết quản trị |
+| Node quan sát (`auditor`) | `testnet/nodes/auditor/node-key.json` | Không bỏ phiếu. Đồng bộ và tự kiểm chứng toàn chuỗi |
+
+Đồng tiền mẫu: VND (0 chữ số thập phân), THB, SGD, MYR (2 chữ số). Mỗi đồng tiền có đúng một bên phát hành.
 
 ---
 
-## 2. Sơ đồ phụ thuộc giữa các file mã nguồn
+## 2. Kiến trúc phân tầng
 
-Sơ đồ dưới đây cho thấy file nào gọi file nào, giúp xác định điểm khởi chạy (`main.ts`, `demo.ts`, `cli/index.ts`) và tầng dùng chung (`types.ts`, `hash.ts`, `genesis.ts`).
+Tầng trên chỉ gọi tầng dưới. Hai phần cốt lõi (đồng thuận + chuỗi khối, sổ cái) thuộc TV1 và TV2;
+TV3 làm cấu trúc dữ liệu nền, TV4 làm vận hành và giao diện.
 
 ```mermaid
-flowchart LR
-    Main["src/main.ts"] --> Node["network/node.ts"]
-    Main --> API["network/api.ts"]
-    Main --> Genesis["config/genesis.ts"]
-
-    Demo["src/demo.ts"] --> Chain["core/blockchain.ts"]
-    Demo --> Engine["consensus/engine.ts"]
-    Demo --> VSet["consensus/validatorSet.ts"]
-    Demo --> Mempool["wallet/mempool.ts"]
-    Demo --> State["wallet/state.ts"]
-    Demo --> Tx["wallet/transaction.ts"]
-    Demo --> Genesis
-
-    CLI["cli/index.ts"] --> Tx
-    CLI --> Genesis
-
-    API --> Node
-    Node --> P2P["network/p2p.ts"]
-    Node --> Engine
-    Node --> Chain
-    Node --> Mempool
-    Node --> State
-    Node --> VSet
-    Node --> Genesis
-
-    P2P --> Genesis
-
-    Engine --> Block["core/block.ts"]
-    Engine --> Chain
-    Engine --> Mempool
-    Engine --> Vote["consensus/vote.ts"]
-    Engine --> VSet
-
-    Vote --> Keys["wallet/keys.ts"]
-    Vote --> Hash["core/hash.ts"]
-    Vote --> VSet
-
-    Chain --> Block
-    Chain --> State
-    Chain --> VSet
-    Chain --> Vote
-    Chain --> Tx
-
-    Block --> Merkle["core/merkle.ts"]
-    Block --> Hash
-    Merkle --> Hash
-
-    Mempool --> Tx
-    Mempool --> State
-    State --> Tx
-    Tx --> Keys
-    Tx --> Hash
-    Keys --> Hash
-    Genesis --> Keys
-
-    Types["src/types.ts (dùng chung toàn hệ thống)"]
+flowchart TB
+  subgraph UI["Giao diện — TV2, TV4"]
+    cli["cli/index.ts"]
+    web["web/ app.js · index.html"]
+  end
+  subgraph OPS["Vận hành — TV4"]
+    main["main.ts · config/config.ts · config/testnet.ts"]
+    api["network/api.ts"]
+  end
+  subgraph NODE["Node và P2P — TV1"]
+    node["network/node.ts"]
+    p2p["network/p2p.ts · auth.ts · local.ts"]
+  end
+  subgraph CONS["Đồng thuận — TV1"]
+    eng["consensus/engine.ts"]
+    vp["vote.ts · proposal.ts"]
+    sig["signer.ts"]
+  end
+  subgraph CHAIN["Chuỗi khối — TV1"]
+    bc["core/blockchain.ts"]
+    st["storage.ts"]
+  end
+  subgraph BASE["Cấu trúc dữ liệu nền — TV3"]
+    blk["core/block.ts · merkle.ts · hash.ts"]
+    vs["consensus/validatorSet.ts"]
+  end
+  subgraph LED["Sổ cái — TV2"]
+    ws["ledger/state.ts"]
+    mp["ledger/mempool.ts"]
+    tx["transaction.ts · keys.ts · amount.ts · keystore.ts"]
+    gen["config/genesis.ts"]
+  end
+  cli --> api
+  web --> api
+  main --> node
+  api --> node
+  node --> eng
+  node --> p2p
+  node --> mp
+  eng --> bc
+  eng --> vp
+  eng --> sig
+  bc --> blk
+  bc --> st
+  bc --> vs
+  bc --> ws
+  mp --> ws
+  ws --> tx
 ```
 
-> [!NOTE]
-> `src/consensus/engine.ts` không import trực tiếp `network/p2p.ts` hay `express`. Nó chỉ nhận callback `broadcast(message)` và `log(...)` từ `BlockchainNode` (hoặc từ mạng giả lập trong `src/demo.ts`), nhờ vậy cùng một logic đồng thuận chạy được cả trên HTTP thật lẫn trong bộ nhớ khi demo/test.
+`network/node.ts` là chỗ duy nhất lắp ráp mọi thứ. `ConsensusEngine` không biết gì về HTTP: nó nhận
+hàm `broadcast` từ node. Nhờ vậy cùng một bộ máy chạy được trên `HttpTransport` (thật) và `LocalNetwork`
+(mô phỏng trong bộ nhớ, dùng cho demo và kiểm thử, có thể làm rơi bản tin hoặc tắt node theo ý muốn).
 
 ---
 
-## 3. Sơ đồ lớp & mô hình dữ liệu cốt lõi
-
-### 3.1. Các lớp điều phối bên trong một `BlockchainNode`
+## 3. Mô hình dữ liệu
 
 ```mermaid
 classDiagram
-    class BlockchainNode {
-        +ValidatorSet validators
-        +WorldState state
-        +Blockchain chain
-        +Mempool mempool
-        +ConsensusEngine engine
-        +P2PNetwork network
-        +start() void
-        +stop() void
-        +submitTransaction(tx, gossip) string|null
-        +handleMessage(message) void
-        +syncWithPeers() Promise~void~
-    }
-
-    class ValidatorSet {
-        +ValidatorInfo[] validators
-        +size number
-        +faultTolerance number
-        +quorum number
-        +leaderFor(height, round) ValidatorInfo
-        +isLeader(id, height, round) boolean
-        +peersOf(id) ValidatorInfo[]
-    }
-
-    class Blockchain {
-        -Block[] blocks
-        +height number
-        +nextHeight number
-        +latestBlock Block
-        +latestHash string
-        +validateCandidate(block, requireCommitProof) string|null
-        +addBlock(block) string|null
-        +verifyChain() VerifyResult
-        +tamperForDemo(height) string|null
-    }
-
-    class WorldState {
-        -Map~string, Account~ accounts
-        +getAccount(address) Account
-        +getBalance(address) number
-        +getNextNonce(address) number
-        +clone() WorldState
-        +applyTransaction(tx, feeRecipient) string|null
-        +applyBlock(block, feeRecipient) string|null
-    }
-
-    class Mempool {
-        -Map~string, Transaction~ pool
-        +add(tx) string|null
-        +take(limit) Transaction[]
-        +remove(txs) void
-        +prune() void
-    }
-
-    class ConsensusEngine {
-        +number height
-        +number round
-        +ConsensusPhase phase
-        -Block proposal
-        -Vote[] votes
-        -Vote[] futureVotes
-        -Block[] futureProposals
-        +start() void
-        +handleProposal(block) void
-        +handleVote(vote) void
-        +notifyNewTransaction() void
-        +notifyChainAdvanced() void
-    }
-
-    class P2PNetwork {
-        +Set~string~ unreachable
-        +broadcast(message) void
-        +fetchStatus(peer) Promise
-        +fetchBlocks(peer, from) Promise~Block[]~
-    }
-
-    BlockchainNode *-- ValidatorSet
-    BlockchainNode *-- WorldState
-    BlockchainNode *-- Blockchain
-    BlockchainNode *-- Mempool
-    BlockchainNode *-- ConsensusEngine
-    BlockchainNode *-- P2PNetwork
-
-    Blockchain --> WorldState : "cập nhật số dư"
-    Blockchain --> ValidatorSet : "kiểm tra leader & quorum"
-    Mempool --> WorldState : "đối chiếu balance & nonce"
-    ConsensusEngine --> Blockchain : "đề xuất & addBlock"
-    ConsensusEngine --> Mempool : "take & remove tx"
-    ConsensusEngine --> ValidatorSet : "tính leader & quorum"
+  class Block {
+    header: BlockHeader
+    hash = SHA256(header)
+    proposerSignature
+    transactions: Transaction[]
+    commitVotes: Vote[]  ≥ 2/3 precommit
+  }
+  class BlockHeader {
+    chainId
+    height, round
+    prevHash
+    timestamp
+    proposer
+    txRoot  Merkle root
+    stateRoot  băm sổ cái SAU block
+    validatorsHash
+  }
+  class Transaction {
+    chainId, type, from
+    nonce, timestamp
+    payload
+    publicKey, signature
+    hash = SHA256(canonical body)
+  }
+  class Vote {
+    chainId, type: prevote|precommit
+    height, round
+    blockHash | NIL
+    validatorId, signature
+  }
+  class Proposal {
+    chainId, height, round
+    polRound  -1 hoặc vòng có polka
+    blockHash, proposer, signature
+    block
+  }
+  class WorldState {
+    accounts: nonce + số dư từng đồng tiền
+    members, currencies
+    validators, observers
+    offers  lệnh chào PvP + ký quỹ
+    proposals  đề xuất quản trị
+    payments  from:paymentId → tx
+    stateRoot()
+  }
+  Block *-- BlockHeader
+  Block *-- Transaction
+  Block *-- Vote
+  Proposal --> Block
+  BlockHeader ..> WorldState : stateRoot
 ```
 
-### 3.2. Cấu trúc dữ liệu & cơ chế toàn vẹn (Block — Merkle — Transaction — Vote)
+Hai quyết định thiết kế cần nói được khi vấn đáp:
 
-```mermaid
-erDiagram
-    BLOCK ||--|| BLOCK_HEADER : "chứa 1 header"
-    BLOCK ||--o{ TRANSACTION : "chứa N giao dịch"
-    BLOCK ||--o{ VOTE : "đính kèm commitVotes (precommit)"
-    BLOCK_HEADER ||--|| MERKLE_TREE : "merkleRoot"
-    MERKLE_TREE ||--o{ TRANSACTION : "lá là tx.hash"
+- **Mã băm block chỉ tính từ header**, không gồm `commitVotes`. Validator ký lên mã băm block, nên phiếu
+  không thể nằm trong dữ liệu được băm. Dù vậy, phiếu vẫn được bảo vệ: mỗi phiếu tự có chữ ký trên `blockHash`.
+- **`stateRoot` nằm trong header.** Leader khai sai kết quả (ví dụ tự cộng tiền cho mình) thì `stateRoot`
+  không khớp với kết quả các validator tự tính, nên họ bầu NIL. Khi khởi động lại, node so `stateRoot`
+  để phát hiện dữ liệu hỏng.
 
-    BLOCK {
-        string hash "SHA-256(canonicalize(header))"
-    }
-    BLOCK_HEADER {
-        number height "0, 1, 2..."
-        string prevHash "hash của block trước"
-        string merkleRoot "gốc cây Merkle"
-        number timestamp
-        string proposer "v1..v4 hoặc genesis"
-        number round "0, 1, 2..."
-    }
-    TRANSACTION {
-        string from "0x + 20 byte đầu SHA-256(publicKey)"
-        string to
-        number amount
-        number fee
-        number nonce "chống replay"
-        string publicKey "Ed25519 hex"
-        string signature "ký trên canonical payload"
-        string hash "SHA-256(canonical payload)"
-    }
-    VOTE {
-        string type "prevote | precommit"
-        number height
-        number round
-        string blockHash "block.hash hoặc NIL"
-        string validatorId "v1..v4"
-        string signature "Ed25519 trên nội dung phiếu"
-    }
-```
+Mọi chữ ký đều ký trên **JSON chuẩn hoá** (khoá sắp xếp, bỏ trường `undefined`) và đều có `chainId`,
+nên chữ ký của mạng này không dùng lại được ở mạng khác.
 
-> [!IMPORTANT]
-> `commitVotes` nằm trên `Block` nhưng **không** nằm trong `BlockHeader` nên không ảnh hưởng tới `block.hash`. Vì các validator phải ký `Vote` lên chính `block.hash`; nếu đưa phiếu vào phần băm của header sẽ tạo ra phụ thuộc vòng tròn.
+### Tám loại giao dịch
+
+| Loại | Người gửi | Điều kiện chính | Tác động |
+|---|---|---|---|
+| `mint` | Bên phát hành của đồng tiền | Người nhận là thành viên | Cộng số dư, tăng tổng cung |
+| `burn` | Bên phát hành của đồng tiền | Bên phát hành giữ đủ số token đó | Trừ số dư, giảm tổng cung |
+| `transfer` | Thành viên chưa bị đóng băng | Người nhận là thành viên hoạt động; đủ số dư; `paymentId` chưa dùng | Trừ người gửi, cộng người nhận, ghi chỉ mục `paymentId` |
+| `swap_offer` | Thành viên | Hai đồng tiền khác nhau; đối tác là thành viên; hạn trong tương lai; đủ số dư | Chuyển vế `give` vào ký quỹ; mã lệnh chào = mã băm giao dịch |
+| `swap_accept` | Đúng đối tác | Lệnh còn mở, còn hạn; đủ vế `receive` | Chuyển **đồng thời** hai vế, đóng lệnh |
+| `swap_cancel` | Một trong hai bên | Lệnh còn mở | Hoàn ký quỹ cho người chào |
+| `gov_propose` | Validator | Hành động hợp lệ với trạng thái hiện tại | Tạo đề xuất với 1 phiếu |
+| `gov_approve` | Validator khác, chưa đồng ý | Đề xuất còn mở | Thêm phiếu. Đủ quorum thì kiểm tra lại và thực thi |
+
+Hành động quản trị: `add_member`, `set_frozen`, `add_currency`, `add_validator`, `remove_validator`,
+`add_observer`, `remove_observer`.
+
+**Bất biến được kiểm thử:** với mỗi đồng tiền, *tổng cung = tổng số dư mọi tài khoản + phần đang ký quỹ*.
 
 ---
 
-## 4. Luồng chạy một giao dịch & đồng thuận 4 pha
+## 4. Đồng thuận Tendermint
 
-Sơ đồ tuần tự dưới đây mô tả hành trình từ lúc người dùng gõ lệnh trên CLI đến khi giao dịch được 4 node bỏ phiếu qua 2 vòng (`prevote` → `precommit`) và chốt vào chuỗi.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant CLI as CLI (Máy người dùng)
-    participant API as REST API (Node nhận)
-    participant Mem as Mempool & State
-    participant P2P as P2P Network (3 peers)
-    participant Leader as ConsensusEngine (Leader)
-    participant Val as ConsensusEngine (Các Validator)
-    participant Chain as Blockchain (Cả 4 node)
-
-    CLI->>CLI: Tạo & ký tx bằng privateKey (createTransaction)
-    CLI->>API: POST /tx (giao dịch đã ký)
-    API->>Mem: mempool.add(tx) - kiểm tra 5 cửa (chữ ký, nonce, số dư)
-    Mem-->>API: Hợp lệ (null)
-    API->>P2P: broadcast({ type: "tx", payload: tx })
-    API->>Leader: engine.notifyNewTransaction()
-
-    Note over Leader: Pha 1 - PROPOSE
-    Leader->>Mem: mempool.take(maxTxPerBlock)
-    Leader->>Leader: createBlock() & validateCandidate(block, false)
-    Leader->>P2P: broadcast({ type: "proposal", payload: block })
-    Leader->>Leader: handleProposal(block)
-
-    Note over Leader,Val: Pha 2 - PREVOTE (Vòng 1)
-    Val->>Chain: validateCandidate(block, false)
-    alt Block & Leader hợp lệ
-        Val->>P2P: broadcast(Vote: prevote cho block.hash)
-    else Block lỗi hoặc sai leader
-        Val->>P2P: broadcast(Vote: prevote NIL)
-    end
-
-    Note over Leader,Val: Pha 3 - PRECOMMIT (Vòng 2)
-    Leader->>Leader: tallyVotes(prevotes, quorum=3)
-    Val->>Val: tallyVotes(prevotes, quorum=3)
-    Leader->>P2P: broadcast(Vote: precommit cho block.hash)
-    Val->>P2P: broadcast(Vote: precommit cho block.hash)
-
-    Note over Leader,Chain: Pha 4 - COMMIT (Chốt sổ)
-    Val->>Val: tallyVotes(precommits, quorum=3)
-    Val->>Chain: addBlock(block + commitVotes)
-    Chain->>Chain: validateCandidate(block, true) + state.applyBlock()
-    Val->>Mem: mempool.remove(block.transactions) & prune()
-    Val->>Val: startHeight(nextHeight)
-```
-
----
-
-## 5. Máy trạng thái của `ConsensusEngine` (bao gồm View Change)
-
-Trong `src/consensus/engine.ts`, mỗi node chạy một máy trạng thái theo `(height, round, phase)`:
+### 4.1. Máy trạng thái của một validator ở một chiều cao
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Propose : "startHeight(h) -> enterRound(0)"
-
-    Propose --> Prevote : "Nhận proposal hợp lệ -> castVote(prevote, block.hash)"
-    Propose --> Prevote : "Nhận proposal lỗi -> castVote(prevote, NIL)"
-
-    Prevote --> Precommit : "tallyVotes(prevotes, quorum) đạt >= 3/4 cho proposal -> castVote(precommit, hash)"
-
-    Precommit --> Commit : "tallyVotes(precommits, quorum) đạt >= 3/4 -> chain.addBlock(block)"
-    Precommit --> Propose : "addBlock() thất bại -> enterRound(round + 1)"
-
-    Propose --> Propose : "Hết roundTimeoutMs -> View Change: enterRound(round + 1)"
-    Prevote --> Propose : "Hết roundTimeoutMs -> View Change: enterRound(round + 1)"
-    Precommit --> Propose : "Hết roundTimeoutMs -> View Change: enterRound(round + 1)"
-
-    Commit --> Propose : "Sau 200ms -> startHeight(chain.nextHeight)"
+  [*] --> Propose: bắt đầu vòng r
+  Propose --> Prevote: nhận đề xuất hợp lệ → prevote block
+  Propose --> Prevote: đề xuất sai / bị khoá vào block khác → prevote NIL
+  Propose --> Prevote: hết giờ (3 s + r·0,5 s) → prevote NIL
+  Prevote --> Precommit: ≥ 2/3 prevote cho block → KHOÁ + precommit block
+  Prevote --> Precommit: ≥ 2/3 prevote NIL hoặc hết giờ → precommit NIL
+  Precommit --> Commit: ≥ 2/3 precommit cho block
+  Precommit --> Propose: hết giờ → vòng r+1, đổi leader
+  Commit --> [*]: lưu block, sang chiều cao kế tiếp
 ```
 
-### Quy tắc bổ sung trong `ConsensusEngine`
-- **Bản tin đến sớm (`futureProposals`, `futureVotes`):** nếu nhận được proposal hoặc phiếu của `height` lớn hơn hiện tại, engine lưu vào bộ đệm và chạy lại qua `replayBuffered()` khi bước vào đúng chiều cao đó.
-- **Chống bỏ phiếu 2 lần:** mỗi `(type, round, validatorId)` chỉ được chấp nhận 1 phiếu đầu tiên; nếu cùng validator gửi phiếu thứ hai khác `blockHash` trong cùng vòng sẽ ghi cảnh báo gian lận và bỏ qua.
-- **Đổi leader (`ValidatorSet.leaderFor`):** `validators[(height + round) % N]`, nên cả khi sang block mới (`height + 1`) lẫn khi timeout (`round + 1`) đều tự động xoay vòng leader.
+### 4.2. Bảng quy tắc (`ConsensusEngine.applyRules`)
 
----
+Mỗi khi có bản tin mới hoặc hết giờ, bộ máy duyệt các quy tắc theo thứ tự. Quy tắc đầu tiên thoả mãn
+được áp dụng, rồi lặp lại cho tới khi không còn quy tắc nào. Mỗi quy tắc chỉ kích hoạt một lần mỗi vòng.
 
-## 6. Cơ chế kiểm duyệt block, đồng bộ node & demo `tamper` / `verify`
+| # | Điều kiện | Hành động |
+|---|---|---|
+| 1 | ≥ 2/3 precommit cho block B ở **bất kỳ** vòng nào | Chốt B kèm các phiếu đó làm bằng chứng |
+| 2 | ≥ f + 1 validator đã ở vòng r' > r | Nhảy sang vòng r' |
+| 3 | Đang chờ đề xuất, nhận đề xuất mới (`polRound = −1`) | Prevote B nếu hợp lệ **và** (chưa khoá hoặc đang khoá chính B); ngược lại NIL |
+| 4 | Đang chờ đề xuất, nhận đề xuất lại kèm `polRound` đã có 2/3 prevote | Prevote B nếu hợp lệ **và** khoá của mình không mới hơn `polRound` (hoặc khoá chính B) |
+| 5 | Thấy ≥ 2/3 prevote bất kỳ ở vòng này | Bấm giờ chờ prevote |
+| 6 | ≥ 2/3 prevote cho block của đề xuất vòng này | **Khoá** B (nếu đang ở bước prevote), precommit B; ghi `validBlock`; lưu khoá xuống đĩa |
+| 7 | ≥ 2/3 prevote NIL | Precommit NIL |
+| 8 | Thấy ≥ 2/3 precommit bất kỳ ở vòng này | Bấm giờ chờ precommit; hết giờ thì sang vòng mới |
 
-### 6.1. Sáu cửa kiểm tra trong `Blockchain.validateCandidate` & đồng bộ `syncWithPeers`
+Leader của vòng mới **bắt buộc đề xuất lại `validBlock`** nếu có (kèm `polRound`), thay vì dựng block mới.
 
-```mermaid
-flowchart TD
-    Start["Block cần kiểm tra (từ Engine hoặc tải từ Peer)"] --> C1["1. validateBlockStructure: merkleRoot & block.hash khớp?"]
-    C1 -->|Sai| Reject["Từ chối block"]
-    C1 -->|Đúng| C2["2. height === chain.nextHeight?"]
-    C2 -->|Sai| Reject
-    C2 -->|Đúng| C3["3. prevHash === chain.latestHash?"]
-    C3 -->|Sai| Reject
-    C3 -->|Đúng| C4["4. proposer là leader của (height, round)?"]
-    C4 -->|Sai| Reject
-    C4 -->|Đúng| C5["5. state.clone().applyBlock() hợp lệ toàn bộ tx?"]
-    C5 -->|Sai| Reject
-    C5 -->|Đúng| CheckMode{"requireCommitProof?"}
+### 4.3. Vì sao khoá block ngăn phân nhánh
 
-    CheckMode -->|"false (pha đề xuất)"| AcceptProposal["Hợp lệ để bỏ phiếu prevote"]
-    CheckMode -->|"true (addBlock / syncWithPeers)"| C6["6. verifyCommitProof: đủ >= 3/4 phiếu precommit hợp lệ?"]
-    C6 -->|Sai| Reject
-    C6 -->|Đúng| Commit["state.applyBlock() thật & push vào blocks[]"]
-```
-
-### 6.2. Luồng phát hiện sửa trộm lịch sử (`tamper` → `verify`)
+Kịch bản (kiểm thử `KỊCH BẢN PHÂN NHÁNH CỦA BẢN CŨ` trong `tests/consensus.test.ts`):
 
 ```mermaid
 sequenceDiagram
-    participant CLI as CLI
-    participant V1 as Node v1 (bị sửa bộ nhớ)
-    participant V2 as Node v2 (bản gốc)
-
-    CLI->>V1: POST /demo/tamper/1
-    V1->>V1: block[1].transactions[0].amount = 999999 (giữ nguyên hash & signature)
-    CLI->>V1: GET /verify -> chain.verifyChain()
-    V1->>V1: Duyệt block #1 -> validateTransaction(tx)
-    V1-->>CLI: valid=false ("Hash giao dịch không khớp nội dung")
-    CLI->>V2: GET /verify (cổng 4002)
-    V2-->>CLI: valid=true (chuỗi trên v2 vẫn nguyên vẹn)
+  participant SG as sg (leader vòng 0)
+  participant TH as th (leader vòng 1)
+  participant VN as vn
+  participant MY as my
+  SG->>TH: Đề xuất X
+  SG->>VN: Đề xuất X
+  Note over MY: Không nhận được đề xuất → prevote NIL
+  Note over SG,VN: sg, th, vn prevote X → thấy 3 prevote → KHOÁ X, precommit X
+  Note over SG: Nhận precommit của th, vn → đủ 3 → CHỐT X
+  Note over TH,MY: Precommit của sg bị mất → chỉ thấy X, X, NIL → hết giờ, sang vòng 1
+  Note over TH: Đang khoá X → ĐỀ XUẤT LẠI X (polRound = 0)
+  TH->>VN: Đề xuất lại X
+  TH->>MY: Đề xuất lại X
+  Note over TH,MY: th, vn, my prevote X → precommit X → CHỐT X
 ```
+
+Không có khoá, `th` sẽ đề xuất block Y mới ở vòng 1, và `th`, `vn`, `my` có thể chốt Y trong khi `sg`
+đã chốt X: chuỗi phân nhánh. Kiểm thử đột biến (tạm tắt các dòng khoá trong `engine.ts`) làm kiểm thử
+này thất bại với hai mã băm khác nhau, chứng tỏ kiểm thử bắt đúng lỗi.
+
+**Lý do toán học:** hai tập ≥ 2/3 trong N = 3f + 1 validator giao nhau ở ít nhất f + 1 validator, tức là có
+ít nhất một validator trung thực. Validator trung thực đã khoá X thì không prevote block khác, trừ khi
+thấy 2/3 prevote cho block khác ở vòng mới hơn. Điều này không thể xảy ra khi X đã được chốt.
+
+### 4.4. Chống ký đôi và khôi phục sau sự cố
+
+| Cơ chế | File trên đĩa | Tác dụng |
+|---|---|---|
+| `PrivValidator` | `data/signer-state.json` | Nhớ (chiều cao, vòng, bước) và dữ liệu đã ký gần nhất. Ký lại đúng dữ liệu cũ thì trả chữ ký cũ; dữ liệu khác ở cùng vị trí hoặc lùi bước thì **từ chối**. Ghi file tạm, `fsync`, rồi đổi tên |
+| Nhật ký khoá | `data/consensus-lock.json` | `lockedRound`, `lockedBlock`, `validRound`, `validBlock`. Khởi động lại giữa chừng vẫn giữ cam kết |
+
+### 4.5. Tham số
+
+| Tham số | Mặc định | Ý nghĩa |
+|---|---|---|
+| `timeoutProposeMs` | 3000 | Chờ đề xuất trước khi bầu NIL |
+| `timeoutPrevoteMs` / `timeoutPrecommitMs` | 1000 / 1000 | Chờ thêm phiếu khi đã có 2/3 phiếu lẫn lộn |
+| `timeoutDeltaMs` | 500 | Mỗi vòng sau cộng thêm vào các thời gian chờ |
+| `proposeDelayMs` | 300 | Leader chờ gom giao dịch |
+| `commitDelayMs` | 300 | Nghỉ giữa hai chiều cao |
+| `rebroadcastMs` | 2000 | Gửi lại đề xuất và phiếu của mình ở vòng hiện tại |
+| `maxClockDriftMs` | 15000 | Block có giờ vượt đồng hồ người bầu quá mức này bị bầu NIL |
+| `createEmptyBlocks` | `false` | Mạng rảnh thì không tạo block rỗng |
+| `params.maxTxPerBlock` (genesis) | 200 | Giao dịch tối đa mỗi block, là luật chung của mọi node |
 
 ---
 
-## 7. Danh mục REST API của mỗi node (`src/network/api.ts`)
+## 5. Sáu cửa kiểm tra block (`core/blockchain.ts`)
 
-| Nhóm | Method & Path | Chức năng |
+| Cửa | Kiểm tra | Dùng khi |
 |---|---|---|
-| **Người dùng / CLI** | `GET /` | Thông tin định danh node và danh sách endpoint |
-| **Người dùng / CLI** | `GET /status` | Chiều cao chuỗi, `latestHash`, kích thước mempool, pha đồng thuận, peer mất kết nối |
-| **Người dùng / CLI** | `GET /chain` | Tóm tắt toàn bộ các block từ `#0` đến mới nhất |
-| **Người dùng / CLI** | `GET /blocks/:height` | Chi tiết đầy đủ 1 block (giao dịch + `commitVotes`) |
-| **Người dùng / CLI** | `GET /mempool` | Các giao dịch đang chờ xác nhận |
-| **Người dùng / CLI** | `GET /consensus` | Trạng thái hiện tại của `ConsensusEngine` và `history` 25 sự kiện gần nhất |
-| **Người dùng / CLI** | `GET /validators` | Danh sách 4 validator, `quorum`, `faultTolerance`, leader hiện tại |
-| **Người dùng / CLI** | `GET /balances` | Toàn bộ bảng số dư `WorldState` |
-| **Người dùng / CLI** | `GET /balance/:address` | Số dư và `nonce` của một địa chỉ |
-| **Người dùng / CLI** | `GET /verify` | Chạy `chain.verifyChain()` kiểm tra toàn vẹn toàn bộ chuỗi |
-| **Người dùng / CLI** | `GET /tx/:hash` | Tra cứu giao dịch đã nằm trong chuỗi |
-| **Người dùng / CLI** | `POST /tx` | Gửi giao dịch đã ký lên node (`node.submitTransaction`) |
-| **Demo** | `POST /demo/tamper/:height` | Sửa `amount` giao dịch đầu tiên trong block `#height` thành `999999` để test `verify` |
-| **P2P (Nội bộ node)** | `POST /p2p/message` | Nhận bản tin `proposal`, `vote`, `tx` từ node khác (`node.handleMessage`) |
-| **P2P (Nội bộ node)** | `GET /p2p/blocks?from=n` | Trả mảng block từ chiều cao `n` cho peer đang đồng bộ |
+| ① Cấu trúc | `chainId`, kiểu dữ liệu, giao dịch không trùng, `txRoot` = Merkle root, `hash` = SHA-256(header) | Bỏ phiếu, chốt, đồng bộ, kiểm toán |
+| ② Vị trí | `height` = chiều cao kế tiếp, `prevHash` = mã băm block cuối | Bỏ phiếu, chốt, đồng bộ |
+| ③ Thời gian | Lớn hơn block trước; khi bỏ phiếu thì không vượt đồng hồ quá 15 giây | Bỏ phiếu (đủ), chốt (chỉ tăng dần) |
+| ④ Validator | `validatorsHash` đúng; người tạo là validator và đúng leader của (height, round); chữ ký đúng; ≤ `maxTxPerBlock` | Bỏ phiếu, chốt, đồng bộ |
+| ⑤ Sổ cái | Áp dụng từng giao dịch lên **bản sao** sổ cái; `stateRoot` khớp header | Bỏ phiếu, chốt, đồng bộ, kiểm toán |
+| ⑥ Bằng chứng | ≥ 2/3 precommit hợp lệ, cùng vòng, cho đúng block, không trùng người | Chốt, đồng bộ, kiểm toán |
+
+Đồng bộ từ peer đi qua đúng `commitBlock`, nên một peer gian lận không thể đưa block giả vào.
+
+---
+
+## 6. Hàng đợi, mạng và lưu trữ
+
+**Mempool** (`ledger/mempool.ts`) giữ một *trạng thái chờ* = sổ cái đã chốt + các giao dịch đang chờ.
+Giao dịch mới chỉ được nhận nếu áp dụng được lên trạng thái đó, nên nonce luôn liền mạch và không chi vượt
+số dư khi cộng dồn. Leader lấy giao dịch theo thứ tự đến. Giới hạn: 5.000 giao dịch, 200 mỗi người gửi,
+quá 10 phút thì bỏ.
+
+**P2P** (`network/p2p.ts`, `auth.ts`):
+
+- Mọi yêu cầu `/p2p/*` mang header `x-node-id`, `x-node-time`, `x-node-sig`.
+- Chữ ký Ed25519 phủ phương thức, đường dẫn, thời điểm và SHA-256 của thân yêu cầu.
+- Lệch giờ quá 60 giây thì bị từ chối, để chặn phát lại yêu cầu cũ.
+- Đề xuất và phiếu được gửi song song.
+- Giao dịch đi qua **hàng đợi tuần tự cho từng peer**, để peer nhận đúng thứ tự nonce. Lỗi này từng được
+  phát hiện khi đo hiệu năng: 200 giao dịch mất 7,2 giây; sau khi sửa còn 1,2 giây.
+
+**Lưu trữ** (`core/storage.ts`): mỗi node có một file `data/chain.db` (SQLite, WAL, `synchronous = FULL`).
+
+| Bảng | Nội dung |
+|---|---|
+| `meta` | `chainId`, mã băm genesis (phát hiện thư mục dữ liệu của mạng khác) |
+| `blocks` | Chiều cao, mã băm, block (JSON) |
+| `txs` | Mã băm giao dịch → (chiều cao, vị trí, loại) |
+| `tx_parties` | Địa chỉ liên quan → giao dịch, để tra lịch sử |
+| `state` | Ảnh chụp sổ cái sau block mới nhất |
+
+Block, chỉ mục và ảnh chụp sổ cái được ghi trong **một** giao dịch SQLite. Mất điện giữa chừng thì hoặc
+có đủ cả ba, hoặc không có gì.
+
+---
+
+## 7. An toàn
+
+| Tình huống | Cơ chế chặn | Ở đâu |
+|---|---|---|
+| Giả mạo người gửi | Chữ ký Ed25519; khoá công khai phải khớp địa chỉ | `ledger/transaction.ts` |
+| Phát lại giao dịch cũ | Nonce tăng dần theo tài khoản | `ledger/state.ts` |
+| Dùng chữ ký sang mạng khác | `chainId` nằm trong mọi dữ liệu ký | `transaction.ts`, `vote.ts`, `proposal.ts` |
+| Hệ thống lõi gửi trùng lệnh | `paymentId` duy nhất theo người gửi | `ledger/state.ts` |
+| NHTM tự "in tiền" | Chỉ bên phát hành của đồng tiền được `mint` | `ledger/state.ts` |
+| Một bên PvP không giao tiền | Ký quỹ trước; hai vế trong cùng một giao dịch | `ledger/state.ts` |
+| Leader khai sai kết quả | Validator tự tính `stateRoot` và so | `core/blockchain.ts` |
+| Leader đề xuất hai block | Chỉ giữ đề xuất đầu, ghi nhận gian lận | `consensus/engine.ts` |
+| Validator bỏ hai phiếu | Chỉ tính phiếu đầu; bằng chứng chốt không nhận trùng người | `engine.ts`, `vote.ts` |
+| Validator ký đôi sau khi khởi động lại | Bộ ký có trạng thái + nhật ký khoá | `consensus/signer.ts` |
+| Hai block khác nhau cùng chiều cao | Khoá block của Tendermint | `consensus/engine.ts` |
+| Người ngoài giả node | Kênh `/p2p` bắt buộc chữ ký node có trong danh sách | `network/auth.ts` |
+| Sửa trộm dữ liệu trên đĩa | Kiểm toán phát lại toàn chuỗi | `core/blockchain.ts › verifyChain` |
+| Lộ file ví | PBKDF2-SHA256 600.000 vòng + AES-256-GCM; quyền file 0600 | `ledger/keystore.ts` |
+| Gửi ồ ạt giao dịch | Giới hạn tần suất theo IP, giới hạn hàng đợi | `network/api.ts`, `ledger/mempool.ts` |
+| Truy cập API trái phép | Token Bearer (tuỳ chọn) | `network/api.ts` |
+| Hai node hỏng (2/4 < quorum) | Mạng dừng an toàn, không tạo block | `consensus/engine.ts` |
+
+**Giới hạn đã biết:** kênh truyền chưa mã hoá TLS, mọi thành viên thấy mọi giao dịch, khoá node nằm trong
+file (chưa dùng HSM). Chi tiết ở chương VIII của báo cáo.
+
+---
+
+## 8. REST API
+
+| Đường dẫn | Chức năng |
+|---|---|
+| `POST /tx` | Gửi giao dịch đã ký → `{ ok, hash, status: 'pending' }` hoặc 400 kèm lý do |
+| `GET /txs/:hash` | `committed` (kèm chiều cao, bằng chứng Merkle, `proofValid`) / `pending` / `rejected` (kèm lý do) / 404 |
+| `GET /txs?address=` | Lịch sử giao dịch của một địa chỉ |
+| `GET /payments/:from/:paymentId` | Tra lệnh thanh toán theo mã nghiệp vụ |
+| `GET /accounts/:address` | Số dư, nonce, `nextNonce` |
+| `GET /members` · `/currencies` · `/offers` · `/proposals` | Thành viên kèm số dư · đồng tiền kèm tổng cung và phần ký quỹ · lệnh chào · đề xuất |
+| `GET /blocks?limit&before` · `/blocks/:height` · `/blocks/latest` | Danh sách và chi tiết block |
+| `GET /status` · `/network` · `/consensus` · `/validators` · `/mempool` | Trạng thái node, mạng, vòng đồng thuận |
+| `GET /verify` | Kiểm toán toàn chuỗi |
+| `GET /events` | SSE: `hello`, `block`, `ping` mỗi 15 giây |
+| `GET /health` | Kiểm tra sống (dùng cho healthcheck của Docker) |
+| `POST /p2p/message` · `GET /p2p/status` · `GET /p2p/blocks` | Kênh nội bộ, bắt buộc chữ ký node |
+| `POST /demo/tamper/:height` | Chỉ khi `api.enableDemo = true` |
+| `/ui/` | Giao diện web |

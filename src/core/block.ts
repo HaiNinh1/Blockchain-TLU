@@ -1,85 +1,102 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · CORE]  block.ts — Tạo và kiểm tra một block
+   [THÀNH VIÊN 3 · CẤU TRÚC DỮ LIỆU]  block.ts — Tạo và kiểm tra cấu trúc một block
    ───────────────────────────────────────────────────────────────────────────
-   • File này làm gì?  Đóng gói danh sách giao dịch thành một block có hash.
-   • Ai gọi file này?  consensus/engine.ts (leader gọi để tạo block đề xuất),
-                       core/blockchain.ts (tạo block genesis, kiểm tra block)
-   • File này gọi ai?  core/hash.ts, core/merkle.ts
+   • File này làm gì?  Đóng gói giao dịch thành block có hash, ký block, và
+                       kiểm tra block "tự nhất quán" (chưa xét chuỗi/sổ cái).
+   • Ai gọi file này?  core/blockchain.ts, consensus/engine.ts
+   • File này gọi ai?  core/hash.ts, core/merkle.ts, ledger/keys.ts
    ═══════════════════════════════════════════════════════════════════════════ */
 import type { Block, BlockHeader, Transaction } from '../types.js';
-import { hashObject } from './hash.js';
+import { canonicalize, hashObject } from './hash.js';
 import { merkleRoot } from './merkle.js';
+import { signMessage, verifySignature } from '../ledger/keys.js';
 
-/**
- * Băm header → ra block hash.
- * ⚠ CHỈ băm header, KHÔNG băm commitVotes (xem lời giải thích trong types.ts).
- */
+/** Hash block = SHA-256(header). KHÔNG băm commitVotes (xem giải thích trong types.ts). */
 export function hashBlock(header: BlockHeader): string {
   return hashObject(header);
 }
 
-export interface CreateBlockInput {
-  height: number;
-  prevHash: string;
-  transactions: Transaction[];
-  proposer: string;
-  round: number;
-  timestamp?: number;
+/** Nội dung validator tạo block ký lên: gắn với chainId để không dùng lại ở mạng khác */
+export function blockSignBytes(block: Pick<Block, 'hash' | 'header'>): string {
+  return canonicalize({ chainId: block.header.chainId, blockHash: block.hash });
 }
 
-/** Tạo một block mới từ danh sách giao dịch */
+export interface CreateBlockInput {
+  chainId: string;
+  height: number;
+  round: number;
+  prevHash: string;
+  timestamp: number;
+  proposer: string;
+  transactions: Transaction[];
+  stateRoot: string;
+  validatorsHash: string;
+}
+
+/** Tạo block (chưa ký, chưa có phiếu) */
 export function createBlock(input: CreateBlockInput): Block {
-  // Bước 1: gộp toàn bộ giao dịch thành 1 hash duy nhất
-  const goc = merkleRoot(input.transactions.map((tx) => tx.hash));
-
-  // Bước 2: dựng phần header
   const header: BlockHeader = {
+    chainId: input.chainId,
     height: input.height,
-    prevHash: input.prevHash,
-    merkleRoot: goc,
-    timestamp: input.timestamp ?? Date.now(),
-    proposer: input.proposer,
     round: input.round,
+    prevHash: input.prevHash,
+    timestamp: input.timestamp,
+    proposer: input.proposer,
+    txRoot: merkleRoot(input.transactions.map((tx) => tx.hash)),
+    stateRoot: input.stateRoot,
+    validatorsHash: input.validatorsHash,
   };
+  return { header, hash: hashBlock(header), proposerSignature: '', transactions: input.transactions, commitVotes: [] };
+}
 
-  // Bước 3: băm header ra "vân tay" của block. commitVotes để rỗng,
-  //         sẽ được gắn vào sau khi mạng bỏ phiếu xong.
-  return { header, transactions: input.transactions, hash: hashBlock(header), commitVotes: [] };
+/** Validator tạo block ký lên block hash */
+export function signBlock(block: Block, privateKey: string): Block {
+  return { ...block, proposerSignature: signMessage(blockSignBytes(block), privateKey) };
+}
+
+export function verifyBlockSignature(block: Block, publicKey: string): boolean {
+  return verifySignature(blockSignBytes(block), block.proposerSignature, publicKey);
 }
 
 /**
- * Block đầu tiên của chuỗi (height = 0).
- * Timestamp truyền vào là hằng số cố định → cả 4 node đều tự tạo ra block
- * genesis GIỐNG HỆT NHAU mà không cần trao đổi gì với nhau.
+ * Block số 0. Mọi node đọc cùng genesis.json ⇒ tự dựng ra block genesis giống
+ * hệt nhau (cùng hash) mà không cần trao đổi gì. Hash genesis chính là "căn cước"
+ * của mạng: node dùng genesis khác sẽ không nối được vào chuỗi.
  */
-export function createGenesisBlock(timestamp: number): Block {
+export function createGenesisBlock(chainId: string, genesisTime: number, stateRoot: string, validatorsHash: string): Block {
   return createBlock({
+    chainId,
     height: 0,
-    prevHash: '0'.repeat(64), // không có block trước → toàn số 0
-    transactions: [],
-    proposer: 'genesis',
     round: 0,
-    timestamp,
+    prevHash: '0'.repeat(64),
+    timestamp: genesisTime,
+    proposer: 'genesis',
+    transactions: [],
+    stateRoot,
+    validatorsHash,
   });
 }
 
 /**
- * Kiểm tra block có "tự nhất quán" không — tức là nội dung bên trong có khớp
- * với hash của chính nó không. Chưa xét tới chuỗi hay phiếu bầu.
- * @returns null nếu hợp lệ, hoặc chuỗi mô tả lỗi.
+ * Kiểm tra block tự nhất quán: đúng định dạng, Merkle root khớp danh sách giao
+ * dịch, hash khớp header, không có giao dịch trùng.
+ * @returns null nếu hợp lệ, hoặc mô tả lỗi.
  */
-export function validateBlockStructure(block: Block): string | null {
-  if (!block?.header) return 'Block không có header';
-  if (!Number.isInteger(block.header.height) || block.header.height < 0) return 'Chiều cao không hợp lệ';
+export function validateBlockStructure(block: Block, chainId: string): string | null {
+  if (!block || typeof block !== 'object' || !block.header) return 'Block không có header';
+  const h = block.header;
+  if (h.chainId !== chainId) return 'Block của mạng khác';
+  if (!Number.isInteger(h.height) || h.height < 0) return 'Chiều cao không hợp lệ';
+  if (!Number.isInteger(h.round) || h.round < 0) return 'Vòng không hợp lệ';
+  if (!Number.isSafeInteger(h.timestamp)) return 'Timestamp không hợp lệ';
   if (!Array.isArray(block.transactions)) return 'Danh sách giao dịch không hợp lệ';
+  if (!Array.isArray(block.commitVotes)) return 'Danh sách phiếu không hợp lệ';
 
-  // Merkle root có đúng là gốc của đúng danh sách giao dịch này không?
-  if (block.header.merkleRoot !== merkleRoot(block.transactions.map((tx) => tx.hash)))
-    return 'Merkle root không khớp danh sách giao dịch (có người đã sửa giao dịch!)';
+  // Chặn giao dịch trùng (cũng chặn kiểu tấn công nhân đôi lá cuối của cây Merkle)
+  const hashes = block.transactions.map((tx) => tx?.hash);
+  if (new Set(hashes).size !== hashes.length) return 'Block chứa giao dịch trùng lặp';
 
-  // Hash có đúng là hash của chính header này không?
-  if (block.hash !== hashBlock(block.header))
-    return 'Block hash không khớp header (có người đã sửa nội dung block!)';
-
+  if (h.txRoot !== merkleRoot(hashes)) return 'Merkle root không khớp danh sách giao dịch (có người đã sửa giao dịch!)';
+  if (block.hash !== hashBlock(h)) return 'Block hash không khớp header (có người đã sửa nội dung block!)';
   return null;
 }

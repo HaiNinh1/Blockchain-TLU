@@ -1,12 +1,12 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 2 · VÍ]  keys.ts — Khoá, chữ ký số, địa chỉ ví
+   [THÀNH VIÊN 2 · SỔ CÁI]  keys.ts — Khoá, chữ ký số, địa chỉ ví
    ───────────────────────────────────────────────────────────────────────────
    • Tóm tắt 1 câu:   Tầng mật mã Ed25519 của hệ thống — tạo danh tính ví
                       (cặp khoá + địa chỉ 0x...), ký số và xác minh chữ ký
                       để chứng minh quyền sở hữu mà không cần máy chủ trung tâm.
    • File này làm gì?  Sinh cặp khoá, KÝ dữ liệu và XÁC MINH chữ ký.
-   • Ai gọi file này?  wallet/transaction.ts, consensus/vote.ts,
-                       config/genesis.ts, cli/index.ts
+   • Ai gọi file này?  ledger/transaction.ts, ledger/keystore.ts, consensus/*,
+                       network/auth.ts, config/testnet.ts, cli/index.ts
    • File này gọi ai?  Thư viện crypto có sẵn của Node.js, core/hash.ts
 
    💡 MÃ HOÁ BẤT ĐỐI XỨNG — giải thích bằng đời thường:
@@ -98,11 +98,9 @@ export function generateKeyPair(): KeyPair {
 }
 
 /**
- * TÁC DỤNG: Sinh cặp khoá CỐ ĐỊNH (tất định) từ một chuỗi mật khẩu (ví dụ `"alice"`).
- * Ý NGHĨA:
- * • Chỉ dùng cho bài tập/demo: nếu tạo ví ngẫu nhiên thì mỗi lần bật mạng địa chỉ của Alice lại
- *   đổi khác, không cấp sẵn 1000 đồng trong `genesis.ts` và 4 máy của 4 bạn không đối chiếu được.
- * • Hệ thống thật TUYỆT ĐỐI không dùng cách này vì ai đoán được mật khẩu là cướp được ví.
+ * Sinh cặp khoá CỐ ĐỊNH (tất định) từ một chuỗi — CHỈ DÙNG CHO KIỂM THỬ và demo
+ * chạy trong bộ nhớ (src/demo.ts, tests/). Mạng thật sinh khoá ngẫu nhiên bằng
+ * generateKeyPair() (lệnh `testnet` / `keygen`) và cất trong file keystore.
  */
 export function keyPairFromPassphrase(passphrase: string): KeyPair {
   return keyPairFromSeed(sha256(passphrase));

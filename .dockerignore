@@ -1,0 +1,9 @@
+node_modules
+dist
+testnet
+logs
+report
+tests
+*.docx
+*.pdf
+.git

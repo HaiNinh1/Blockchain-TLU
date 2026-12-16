@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mạng thanh toán liên ngân hàng</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%230e2a47%22/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">⛓</div>
+      <div>
+        <div class="title">Mạng thanh toán liên ngân hàng xuyên biên giới</div>
+        <div class="subtitle"><span id="chainId">…</span> · đang xem qua node <b id="selfNode">…</b> <span id="selfRole" class="tag"></span></div>
+      </div>
+    </div>
+    <div class="live"><span id="liveDot" class="dot"></span><span id="liveText">đang kết nối…</span></div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="overview" class="active">Tổng quan</button>
+    <button data-tab="members">Thành viên &amp; số dư</button>
+    <button data-tab="currencies">Đồng tiền</button>
+    <button data-tab="offers">Hoán đổi</button>
+    <button data-tab="governance">Quản trị</button>
+    <button data-tab="blocks">Khối</button>
+    <button data-tab="lookup">Tra cứu</button>
+    <button data-tab="wallet">Ví</button>
+    <button data-tab="audit">Kiểm toán</button>
+  </nav>
+
+  <main>
+    <!-- ══════════ TỔNG QUAN ══════════ -->
+    <section id="tab-overview" class="tab active">
+      <div class="kpis">
+        <div class="kpi"><div class="kpi-label">Chiều cao chuỗi</div><div class="kpi-value" id="kHeight">–</div></div>
+        <div class="kpi"><div class="kpi-label">Validator trực tuyến</div><div class="kpi-value" id="kOnline">–</div></div>
+        <div class="kpi"><div class="kpi-label">Số phiếu cần để chốt</div><div class="kpi-value" id="kQuorum">–</div></div>
+        <div class="kpi"><div class="kpi-label">Giao dịch đang chờ</div><div class="kpi-value" id="kMempool">–</div></div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>Các node</h2>
+          <div id="nodes" class="nodes"></div>
+        </div>
+        <div class="card">
+          <h2>Đồng thuận đang diễn ra</h2>
+          <div id="consensus"></div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>Khối mới nhất</h2>
+          <table class="table"><thead><tr><th>#</th><th>Hash</th><th>Giao dịch</th><th>Leader</th><th>Vòng</th><th>Chữ ký</th><th>Giờ</th></tr></thead><tbody id="recentBlocks"></tbody></table>
+        </div>
+        <div class="card">
+          <h2>Nhật ký đồng thuận <span class="muted small">(node này)</span></h2>
+          <div id="history" class="log"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Giao dịch gần đây</h2>
+        <table class="table"><thead><tr><th>Khối</th><th>Loại</th><th>Nội dung</th><th>Hash</th></tr></thead><tbody id="recentTxs"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ══════════ THÀNH VIÊN ══════════ -->
+    <section id="tab-members" class="tab">
+      <div class="card">
+        <h2>Thành viên liên minh</h2>
+        <p class="muted">Chỉ thành viên được kết nạp qua biểu quyết của các validator mới được gửi và nhận tiền. NHTW phát hành đồng tiền của nước mình; ngân hàng thương mại giữ và chuyển token.</p>
+        <table class="table"><thead><tr><th>Mã</th><th>Tên</th><th>Vai trò</th><th>Nước</th><th>Số dư</th><th>Trạng thái</th></tr></thead><tbody id="membersBody"></tbody></table>
+      </div>
+      <div class="card">
+        <h2>Validator &amp; node quan sát</h2>
+        <table class="table"><thead><tr><th>Mã</th><th>Tên</th><th>Nước</th><th>Vai trò</th><th>Khoá công khai</th></tr></thead><tbody id="validatorsBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ══════════ ĐỒNG TIỀN ══════════ -->
+    <section id="tab-currencies" class="tab">
+      <div class="card">
+        <h2>Đồng tiền trên mạng</h2>
+        <p class="muted">Mỗi token được NHTW của nước đó phát hành, bảo chứng 1:1 bằng dự trữ ngân hàng đã nộp ngoài chuỗi. Tổng cung = tổng số dư + phần đang khoá trong lệnh chào hoán đổi.</p>
+        <table class="table"><thead><tr><th>Mã</th><th>Tên</th><th>Bên phát hành</th><th>Số lẻ</th><th class="num">Tổng cung</th><th class="num">Đang khoá</th></tr></thead><tbody id="currenciesBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ══════════ HOÁN ĐỔI ══════════ -->
+    <section id="tab-offers" class="tab">
+      <div class="card">
+        <h2>Lệnh chào hoán đổi đang mở (PvP)</h2>
+        <p class="muted">Bên chào đã bị khoá tiền. Khi đối tác chấp nhận, hai vế chuyển trong cùng một giao dịch: hoặc cả hai, hoặc không vế nào.</p>
+        <table class="table"><thead><tr><th>Mã</th><th>Bên chào trả</th><th></th><th>Đối tác trả</th><th>Hết hạn</th></tr></thead><tbody id="offersBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ══════════ QUẢN TRỊ ══════════ -->
+    <section id="tab-governance" class="tab">
+      <div class="card">
+        <h2>Đề xuất quản trị đang chờ</h2>
+        <p class="muted">Kết nạp thành viên, thêm đồng tiền, đóng băng tài khoản, thêm/bớt validator: một validator đề xuất, đủ ≥ 2/3 validator đồng ý thì tự động thực thi.</p>
+        <table class="table"><thead><tr><th>Mã</th><th>Nội dung</th><th>Người đề xuất</th><th>Đã đồng ý</th></tr></thead><tbody id="proposalsBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ══════════ KHỐI ══════════ -->
+    <section id="tab-blocks" class="tab">
+      <div class="grid-blocks">
+        <div class="card">
+          <h2>Danh sách khối</h2>
+          <table class="table clickable"><thead><tr><th>#</th><th>Hash</th><th>GD</th><th>Leader</th><th>Vòng</th></tr></thead><tbody id="blocksBody"></tbody></table>
+          <div class="pager"><button id="olderBlocks" class="btn">← Cũ hơn</button><button id="newestBlocks" class="btn">Mới nhất</button></div>
+        </div>
+        <div class="card"><h2>Chi tiết khối</h2><div id="blockDetail" class="muted">Chọn một khối bên trái.</div></div>
+      </div>
+    </section>
+
+    <!-- ══════════ TRA CỨU ══════════ -->
+    <section id="tab-lookup" class="tab">
+      <div class="grid2">
+        <div class="card">
+          <h2>Tra giao dịch theo hash</h2>
+          <form id="lookupTx" class="row"><input id="lookupHash" placeholder="hash giao dịch (64 ký tự hex)" required /><button class="btn primary">Tra</button></form>
+          <div id="lookupTxResult"></div>
+        </div>
+        <div class="card">
+          <h2>Tra lệnh thanh toán (đối soát)</h2>
+          <form id="lookupPay" class="row"><select id="lookupFrom"></select><input id="lookupPid" placeholder="paymentId, vd INV-001" required /><button class="btn primary">Tra</button></form>
+          <div id="lookupPayResult"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Lịch sử giao dịch của thành viên</h2>
+        <form id="lookupHist" class="row"><select id="histMember"></select><button class="btn primary">Xem</button></form>
+        <table class="table"><thead><tr><th>Khối</th><th>Loại</th><th>Nội dung</th><th>Hash</th></tr></thead><tbody id="histBody"></tbody></table>
+      </div>
+    </section>
+
+    <!-- ══════════ VÍ ══════════ -->
+    <section id="tab-wallet" class="tab">
+      <div id="walletLocked" class="card narrow">
+        <h2>Mở ví</h2>
+        <p class="muted">Chọn file ví (<code>testnet/wallets/&lt;mã&gt;.json</code>) hoặc khoá node (<code>testnet/nodes/&lt;id&gt;/node-key.json</code>). Khoá được giải mã và dùng để ký <b>ngay trong trình duyệt</b>; khoá bí mật không bao giờ được gửi lên node.</p>
+        <form id="unlockForm">
+          <label>File khoá<input type="file" id="keyFile" accept=".json,application/json" required /></label>
+          <label>Mật khẩu ví <span class="muted small">(bỏ trống nếu là khoá node không mã hoá)</span><input type="password" id="keyPassword" autocomplete="current-password" /></label>
+          <button class="btn primary" id="unlockBtn">Mở ví</button>
+          <div id="unlockMsg" class="msg"></div>
+        </form>
+        <div id="cryptoWarn" class="msg error hidden">Trình duyệt không hỗ trợ WebCrypto Ed25519 hoặc trang không chạy ở ngữ cảnh an toàn. Hãy mở giao diện qua <code>http://127.0.0.1:&lt;cổng&gt;/ui/</code> hoặc <code>localhost</code> bằng Chrome/Edge/Firefox/Safari bản mới.</div>
+      </div>
+
+      <div id="walletOpen" class="hidden">
+        <div class="card">
+          <div class="wallet-head">
+            <div>
+              <h2 id="wName">–</h2>
+              <div class="mono small" id="wAddress"></div>
+              <div class="muted small" id="wRole"></div>
+            </div>
+            <button class="btn" id="lockBtn">Khoá ví</button>
+          </div>
+          <div id="wBalances" class="balances"></div>
+        </div>
+
+        <div class="grid2">
+          <div class="card" id="cardTransfer">
+            <h2>Chuyển tiền</h2>
+            <form id="fTransfer">
+              <label>Người nhận<select name="to" class="memberSelect" required></select></label>
+              <div class="row"><label class="grow">Số tiền<input name="amount" required placeholder="vd 250000000" /></label><label>Đồng tiền<select name="currency" class="currencySelect"></select></label></div>
+              <label>Mã lệnh thanh toán (paymentId)<input name="paymentId" placeholder="để trống sẽ tự sinh" /></label>
+              <label>Nội dung<input name="reference" maxlength="200" placeholder="vd Thanh toán hoá đơn xuất khẩu" /></label>
+              <button class="btn primary">Ký và gửi</button>
+            </form>
+          </div>
+          <div class="card" id="cardSwap">
+            <h2>Chào hoán đổi ngoại tệ (PvP)</h2>
+            <form id="fSwap">
+              <label>Đối tác<select name="counterparty" class="memberSelect" required></select></label>
+              <div class="row"><label class="grow">Tôi trả<input name="giveAmount" required /></label><label>&nbsp;<select name="giveCurrency" class="currencySelect"></select></label></div>
+              <div class="row"><label class="grow">Đổi lấy<input name="receiveAmount" required /></label><label>&nbsp;<select name="receiveCurrency" class="currencySelect"></select></label></div>
+              <label>Hiệu lực (phút)<input name="minutes" type="number" min="1" value="10" /></label>
+              <button class="btn primary">Ký và gửi lệnh chào</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Lệnh chào liên quan đến tôi</h2>
+          <table class="table"><thead><tr><th>Mã</th><th>Nội dung</th><th>Hết hạn</th><th></th></tr></thead><tbody id="myOffers"></tbody></table>
+        </div>
+
+        <div class="grid2">
+          <div class="card hidden" id="cardIssuer">
+            <h2>Phát hành / thu hồi <span id="issuerCcy"></span></h2>
+            <form id="fMint">
+              <label>Phát hành cho<select name="to" class="memberSelect" required></select></label>
+              <label>Số tiền<input name="amount" required /></label>
+              <label>Căn cứ (chứng từ nộp dự trữ)<input name="reference" maxlength="200" /></label>
+              <button class="btn primary">Phát hành</button>
+            </form>
+            <hr />
+            <form id="fBurn">
+              <label>Thu hồi (huỷ token khi ngân hàng rút dự trữ)<input name="amount" required /></label>
+              <button class="btn">Thu hồi</button>
+            </form>
+          </div>
+          <div class="card hidden" id="cardGov">
+            <h2>Quản trị (khoá validator)</h2>
+            <form id="fGov">
+              <label>Đề xuất<select name="kind"><option value="freeze">Đóng băng thành viên</option><option value="unfreeze">Gỡ đóng băng thành viên</option></select></label>
+              <label>Thành viên<select name="member" class="memberSelect"></select></label>
+              <label>Lý do<input name="reason" maxlength="200" /></label>
+              <button class="btn primary">Gửi đề xuất</button>
+            </form>
+            <h3>Đề xuất chờ tôi đồng ý</h3>
+            <div id="govPending" class="muted">–</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Giao dịch vừa gửi</h2>
+          <div id="sentLog" class="log"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ KIỂM TOÁN ══════════ -->
+    <section id="tab-audit" class="tab">
+      <div class="card narrow">
+        <h2>Kiểm toán toàn chuỗi</h2>
+        <p class="muted">Node đọc lại toàn bộ khối từ đĩa, dựng lại sổ cái từ <code>genesis.json</code>, kiểm tra từng chữ ký, từng bằng chứng đồng thuận và so <code>stateRoot</code> của từng khối. Bất kỳ con số nào bị sửa trong file dữ liệu đều bị phát hiện.</p>
+        <button class="btn primary" id="verifyBtn">Kiểm tra ngay</button>
+        <div id="verifyResult" class="msg"></div>
+        <hr />
+        <h3>Trình diễn: sửa trộm dữ liệu</h3>
+        <p class="muted small">Chỉ hoạt động khi node bật <code>api.enableDemo</code>. Sửa số tiền của giao dịch đầu tiên trong khối được chọn ngay trong file SQLite của node này, rồi chạy kiểm toán để thấy bị phát hiện.</p>
+        <form id="tamperForm" class="row"><input id="tamperHeight" type="number" min="1" value="1" /><button class="btn danger">Sửa trộm khối</button></form>
+        <div id="tamperResult" class="msg"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

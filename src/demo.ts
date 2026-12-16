@@ -1,231 +1,230 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 4 · MẠNG]  demo.ts — DEMO TƯỜNG THUẬT — chạy cả 4 node trong MỘT tiến trình, in ra từng bước
+   [THÀNH VIÊN 4 · VẬN HÀNH]  demo.ts — DEMO TƯỜNG THUẬT trong MỘT tiến trình
    ───────────────────────────────────────────────────────────────────────────
    Chạy:   npm run demo
 
-   Mục đích: xem toàn bộ luồng chạy một mạch, không cần mở 4 cửa sổ terminal,
-   không cần HTTP. Đây là cách nhanh nhất để hiểu hệ thống làm gì.
+   Dựng 4 node (VN, TH, SG, MY) nối với nhau bằng mạng giả lập, mỗi node ghi
+   dữ liệu THẬT xuống một file SQLite trong thư mục tạm. Logic đồng thuận, sổ
+   cái, lưu trữ giống hệt bản chạy thật — chỉ thay HTTP bằng lời gọi hàm để
+   có thể tắt node, xem log tập trung và chạy một mạch trong ~30 giây.
 
-   4 màn:
-     Màn 1 — một giao dịch đi từ lúc gửi tới lúc vào chuỗi
-     Màn 2 — soi kỹ bằng chứng đồng thuận đính kèm block
-     Màn 3 — tắt leader, xem mạng tự đổi leader (view change)
-     Màn 4 — thử sửa trộm dữ liệu, xem hệ thống phát hiện thế nào
+   Các màn:
+     1. NHTW phát hành token          5. Tắt leader → đổi leader
+     2. Thanh toán xuyên biên giới    6. Quản trị: đóng băng tài khoản (≥ 2/3 phiếu)
+     3. Đổi ngoại tệ PvP              7. Tắt node, bật lại → dữ liệu còn nguyên
+     4. PvP thất bại → không vế nào   8. Sửa trộm dữ liệu → bị phát hiện
    ═══════════════════════════════════════════════════════════════════════════ */
-import { Blockchain } from './core/blockchain.js';
-import { ConsensusEngine } from './consensus/engine.js';
-import { ValidatorSet } from './consensus/validatorSet.js';
-import { Mempool } from './wallet/mempool.js';
-import { WorldState } from './wallet/state.js';
-import { createTransaction } from './wallet/transaction.js';
-import { GENESIS_BALANCES, GENESIS_TIMESTAMP, VALIDATORS, VALIDATOR_SECRETS, walletOf } from './config/genesis.js';
-import type { P2PMessage } from './types.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildDemoGenesis, generateNetworkKeys } from './config/genesis.js';
+import { SqliteBlockStore } from './core/storage.js';
+import { formatUnits } from './ledger/amount.js';
+import { createTransaction } from './ledger/transaction.js';
+import { LocalNetwork } from './network/local.js';
+import { BlockchainNode } from './network/node.js';
+import type { Transaction, TxPayloadMap, TxType } from './types.js';
 
-const nghi = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const line = (ch = '─') => console.log(ch.repeat(78));
-
-function tieuDe(so: number, ten: string) {
+const say = (s: string) => console.log(`  ${s}`);
+const scene = (n: number, title: string) => {
   console.log('');
   line('═');
-  console.log(`  MÀN ${so} — ${ten}`);
+  console.log(`  MÀN ${n} — ${title}`);
   line('═');
+};
+
+/* ── Dựng mạng ──────────────────────────────────────────────────────────── */
+const keys = generateNetworkKeys('demo'); // khoá tất định — CHỈ cho demo
+const genesis = buildDemoGenesis({ chainId: 'demo-asean-settlement', genesisTime: Date.now() - 1000, keys });
+const dir = mkdtempSync(join(tmpdir(), 'blockchain-tlu-demo-'));
+const net = new LocalNetwork();
+net.delayMs = 5;
+const IDS = ['vn', 'th', 'sg', 'my'];
+const SHOW = new Set(['VÀO VÒNG', '① ĐỀ XUẤT', '② PREVOTE', '② PHIẾU TRẮNG', '③ PRECOMMIT', '④ CHỐT BLOCK ✔', '⏰ HẾT GIỜ', '⏰ ĐỔI LEADER', '⏩ NHẢY VÒNG']);
+let watchNode = 'none'; // node in log đồng thuận ra màn hình ('none' = tắt)
+let viewNode = 'vn'; // node dùng để đọc số dư
+
+const stores = new Map<string, SqliteBlockStore>();
+const nodes = new Map<string, BlockchainNode>();
+
+function startNode(id: string): BlockchainNode {
+  const store = new SqliteBlockStore(join(dir, `${id}.db`));
+  const node = new BlockchainNode({
+    genesis,
+    nodeId: id,
+    key: keys.validators[id],
+    store,
+    transport: (n) => net.transportFor(n.nodeId),
+    engineConfig: { timeoutProposeMs: 1500, timeoutPrevoteMs: 400, timeoutPrecommitMs: 400, timeoutDeltaMs: 200, proposeDelayMs: 150, commitDelayMs: 150, rebroadcastMs: 800 },
+    syncIntervalMs: 700,
+    log: (event, message) => {
+      if (id === watchNode && SHOW.has(event)) console.log(`     [${id}] ${event.padEnd(16)} ${message}`);
+    },
+  });
+  net.register(node);
+  stores.set(id, store);
+  nodes.set(id, node);
+  node.start();
+  return node;
 }
 
-/* ─────────────────────────────────────────────────────────────────────────
-   Dựng 4 node trong bộ nhớ. Thay vì gửi HTTP, hàm broadcast gọi thẳng sang
-   các node khác — logic đồng thuận hoàn toàn giống bản chạy thật.
-   ───────────────────────────────────────────────────────────────────────── */
-function taoMang(nodeDangChay: string[]) {
-  const validators = new ValidatorSet(VALIDATORS);
+const node = (id: string) => nodes.get(id)!;
+const w = (id: string) => keys.wallets[id];
+const nonces = new Map<string, number>();
+function tx<K extends TxType>(signer: string, type: K, payload: TxPayloadMap[K]): Transaction {
+  const kp = keys.wallets[signer] ?? keys.validators[signer];
+  const nonce = nonces.get(signer) ?? 0;
+  nonces.set(signer, nonce + 1);
+  return createTransaction({ chainId: genesis.chainId, type, nonce, payload }, kp);
+}
 
-  const nodes = VALIDATOR_SECRETS.filter((v) => nodeDangChay.includes(v.id)).map((self) => {
-    const state = new WorldState(GENESIS_BALANCES);
-    const chain = new Blockchain(state, validators, GENESIS_TIMESTAMP);
-    const mempool = new Mempool(state);
-    const node = { self, state, chain, mempool, engine: null as unknown as ConsensusEngine };
-
-    node.engine = new ConsensusEngine({
-      self,
-      privateKey: self.privateKey,
-      validators,
-      chain,
-      mempool,
-      broadcast: (msg) => guiToiMoiNguoi(self.id, msg),
-      // Chỉ in log của v1 và v2 cho đỡ rối; đủ để thấy "leader nói gì, người
-      // bỏ phiếu nói gì" mà không lặp lại 4 lần giống nhau.
-      log: (event, moTa) => {
-        if (self.id === 'v1' || self.id === 'v2') console.log(`   [${self.id}] ${event.padEnd(16)} ${moTa}`);
-      },
-      config: { proposeDelayMs: 200, roundTimeoutMs: 2000, maxTxPerBlock: 10, allowEmptyBlocks: false },
-    });
-    return node;
-  });
-
-  function guiToiMoiNguoi(tuAi: string, message: P2PMessage) {
-    for (const node of nodes) {
-      if (node.self.id === tuAi) continue;
-      setTimeout(() => {
-        if (message.type === 'proposal') node.engine.handleProposal(message.payload);
-        else if (message.type === 'vote') node.engine.handleVote(message.payload);
-        else if (message.type === 'tx') {
-          node.mempool.add(message.payload);
-          node.engine.notifyNewTransaction();
-        }
-      }, 5); // giả lập độ trễ mạng 5ms
-    }
+async function submitAndWait(t: Transaction, via = 'vn'): Promise<void> {
+  const err = node(via).submitTransaction(t);
+  if (err) throw new Error(err);
+  const start = Date.now();
+  while (!node(via).chain.findTx(t.hash)) {
+    if (Date.now() - start > 15000) throw new Error('Quá 15 giây chưa chốt');
+    await sleep(50);
   }
+  await sleep(250);
+}
 
-  return {
-    nodes,
-    validators,
-    batDau: () => nodes.forEach((n) => n.engine.start()),
-    dung: () => nodes.forEach((n) => n.engine.stop()),
-    /** Người dùng gửi một giao dịch: ký tại "máy" rồi đưa cho mọi node */
-    guiGiaoDich(tu: string, den: string, soTien: number, nonce: number) {
-      const vi = walletOf(tu);
-      const tx = createTransaction({ privateKey: vi.privateKey, to: walletOf(den).address, amount: soTien, fee: 1, nonce });
-      for (const node of nodes) node.mempool.add(tx);
-      for (const node of nodes) node.engine.notifyNewTransaction();
-      return tx;
-    },
-  };
+function balances(...ids: string[]) {
+  const st = node(viewNode).chain.worldState;
+  for (const id of ids) {
+    const b = st.getBalances(w(id).address);
+    const parts = Object.entries(b).map(([c, a]) => `${formatUnits(a, st.getCurrency(c)!.decimals)} ${c}`);
+    say(`   ${id.padEnd(8)} ${parts.join(' · ') || '—'}`);
+  }
 }
 
 async function main() {
   console.log('');
   line('═');
-  console.log('  BLOCKCHAIN MINI — ĐỒNG THUẬN BẰNG BỎ PHIẾU (bản demo tường thuật)');
+  console.log('  MẠNG THANH TOÁN LIÊN NGÂN HÀNG XUYÊN BIÊN GIỚI — DEMO TƯỜNG THUẬT');
   line('═');
-  const validators = new ValidatorSet(VALIDATORS);
-  console.log(`  Số validator N = ${validators.size}`);
-  console.log(`  Chịu được tối đa f = ${validators.faultTolerance} node hỏng   (công thức N = 3f + 1)`);
-  console.log(`  Ngưỡng thông qua quorum = ${validators.quorum}/${validators.size} phiếu   (công thức ⌊2N/3⌋ + 1)`);
+  for (const id of IDS) startNode(id);
+  const vs = node('vn').chain.validatorSet;
+  say(`4 node validator do 4 NHTW vận hành: ${vs.validators.map((v) => `${v.id} (${v.name})`).join(', ')}`);
+  say(`N = ${vs.size} ⇒ chịu được f = ${vs.faultTolerance} node lỗi; mỗi block cần ≥ ${vs.quorum} chữ ký.`);
+  say(`Dữ liệu mỗi node ghi vào file SQLite riêng trong: ${dir}`);
+  say('Mạng đang rảnh → không tạo block rỗng, không ai bấm giờ đổi leader.');
+  await sleep(500);
 
-  /* ═══════════════════ MÀN 1 ═══════════════════ */
-  tieuDe(1, 'MỘT GIAO DỊCH ĐI TỪ VÍ VÀO CHUỖI KHỐI');
-  const mang = taoMang(['v1', 'v2', 'v3', 'v4']);
-  mang.batDau();
+  scene(1, 'NHTW PHÁT HÀNH TOKEN (bảo chứng 1:1)');
+  say('cb-vn (NHTW Việt Nam) phát hành 5 tỷ VND cho bank-vn sau khi bank-vn nộp dự trữ.');
+  say('Theo dõi log đồng thuận của node vn:');
+  watchNode = 'vn';
+  await submitAndWait(tx('cb-vn', 'mint', { to: w('bank-vn').address, currency: 'VND', amount: '5000000000', reference: 'nạp dự trữ' }));
+  await submitAndWait(tx('cb-th', 'mint', { to: w('bank-th').address, currency: 'THB', amount: '1000000000', reference: 'nạp dự trữ' }));
+  balances('bank-vn', 'bank-th');
+  const b1 = node('th').chain.getBlock(1)!;
+  say(`Block #1 kèm ${b1.commitVotes.length} chữ ký precommit: ${b1.commitVotes.map((v) => v.validatorId).join(', ')} — đây là BẰNG CHỨNG ĐỒNG THUẬN.`);
+  say('Thử để bank-vn tự phát hành VND (không phải bên phát hành):');
+  say(`   → ${node('vn').submitTransaction(tx('bank-vn', 'mint', { to: w('bank-vn').address, currency: 'VND', amount: '1', reference: '' })) ?? 'được nhận (SAI!)'}`);
+  nonces.set('bank-vn', 0);
 
-  const alice = walletOf('alice').address;
-  const bob = walletOf('bob').address;
-  console.log(`\n① Alice (${alice.slice(0, 10)}…) ký giao dịch gửi 100 cho Bob (${bob.slice(0, 10)}…), phí 1`);
-  console.log('   → Chữ ký được tạo bằng khoá riêng của Alice, ngay tại máy Alice.');
-  const tx = mang.guiGiaoDich('alice', 'bob', 100, 0);
-  console.log(`   → Mã giao dịch: ${tx.hash.slice(0, 16)}…`);
-  console.log(`\n② Giao dịch vào phòng chờ (mempool) của cả 4 node. Bắt đầu quy trình bỏ phiếu:\n`);
+  scene(2, 'THANH TOÁN XUYÊN BIÊN GIỚI — không cần tài khoản nostro');
+  watchNode = 'none';
+  say('bank-vn trả 250 triệu VND cho bank-th (paymentId INV-001). bank-th giữ VND ngay trên chuỗi chung.');
+  await submitAndWait(tx('bank-vn', 'transfer', { to: w('bank-th').address, currency: 'VND', amount: '250000000', paymentId: 'INV-001', reference: 'Hoá đơn xuất khẩu' }));
+  balances('bank-vn', 'bank-th');
+  say('Hệ thống lõi gửi trùng lệnh INV-001:');
+  const dup = tx('bank-vn', 'transfer', { to: w('bank-th').address, currency: 'VND', amount: '250000000', paymentId: 'INV-001', reference: '' });
+  say(`   → ${node('vn').submitTransaction(dup) ?? 'được nhận (SAI!)'}`);
+  nonces.set('bank-vn', nonces.get('bank-vn')! - 1);
 
-  await nghi(1500);
-  const n1 = mang.nodes[0];
-  console.log(`\n③ Kết quả: chuỗi cao ${n1.chain.height} block.`);
-  console.log(`   Số dư Alice: 1000 → ${n1.state.getBalance(alice)}  (trừ 100 tiền chuyển + 1 tiền phí)`);
-  console.log(`   Số dư Bob  : 1000 → ${n1.state.getBalance(bob)}`);
-  const leaderBlock1 = n1.chain.getBlock(1)!.header.proposer;
-  const viLeader = validators.get(leaderBlock1)!.address;
-  console.log(`   Ví của ${leaderBlock1} (leader tạo block): +${n1.state.getBalance(viLeader)} tiền phí`);
-
-  console.log(`\n   4 node có cùng một chuỗi không? ${new Set(mang.nodes.map((n) => n.chain.latestHash)).size === 1 ? 'CÓ ✔ (cùng hash, không phân nhánh)' : 'KHÔNG ✘'}`);
-
-  /* ═══════════════════ MÀN 2 ═══════════════════ */
-  tieuDe(2, 'SOI BẰNG CHỨNG ĐỒNG THUẬN ĐÍNH KÈM BLOCK');
-  const block1 = n1.chain.getBlock(1)!;
-  console.log(`  Block #${block1.header.height}`);
-  console.log(`    hash        : ${block1.hash}`);
-  console.log(`    prevHash    : ${block1.header.prevHash}   ← trỏ về block genesis`);
-  console.log(`    merkleRoot  : ${block1.header.merkleRoot}   ← đại diện ${block1.transactions.length} giao dịch`);
-  console.log(`    leader      : ${block1.header.proposer}   (vòng ${block1.header.round})`);
-  console.log(`\n    BẰNG CHỨNG ĐỒNG THUẬN — ${block1.commitVotes.length} phiếu precommit:`);
-  for (const phieu of block1.commitVotes) {
-    console.log(`      • ${phieu.validatorId} ký lên block ${phieu.blockHash.slice(0, 16)}…  chữ ký ${phieu.signature.slice(0, 24)}…`);
-  }
-  console.log(`\n    → Đủ ${block1.commitVotes.length}/${validators.size} ≥ quorum ${validators.quorum}. Bất kỳ ai cũng tự kiểm tra lại được`);
-  console.log(`      bằng khoá công khai của 4 validator — KHÔNG CẦN TIN AI CẢ.`);
-
-  const ketQua = n1.chain.verifyChain();
-  console.log(`\n    Duyệt lại cả chuỗi từ đầu: ${ketQua.valid ? '✔ HỢP LỆ' : '✘ ' + ketQua.error}`);
-  mang.dung();
-
-  /* ═══════════════════ MÀN 3 ═══════════════════ */
-  tieuDe(3, 'TẮT LEADER — MẠNG TỰ ĐỔI NGƯỜI (VIEW CHANGE)');
-  console.log(`  Leader của block #1 theo công thức (height + round) % N là: ${validators.leaderFor(1, 0).id}`);
-  console.log(`  → Ta chỉ khởi động 3 node, CỐ TÌNH tắt ${validators.leaderFor(1, 0).id}.`);
-  console.log(`  → Dự đoán: hết 2000ms không ai đề xuất, mạng chuyển sang leader vòng 1 = ${validators.leaderFor(1, 1).id}\n`);
-
-  const nodeConLai = VALIDATOR_SECRETS.map((v) => v.id).filter((id) => id !== validators.leaderFor(1, 0).id);
-  const mang2 = taoMang(nodeConLai);
-  mang2.batDau();
-  mang2.guiGiaoDich('carol', 'dave', 30, 0);
-  await nghi(3500);
-
-  const n2 = mang2.nodes[0];
-  const blockMoi = n2.chain.getBlock(1);
-  if (blockMoi) {
-    console.log(`\n   ✔ Vẫn tạo được block #1: leader ${blockMoi.header.proposer}, ở VÒNG ${blockMoi.header.round} (không phải vòng 0)`);
-    console.log(`     Số lần đổi leader đã xảy ra: ${n2.engine.stats.viewChanges}`);
-    console.log(`     → Mất 1 trong 4 node, mạng vẫn hoạt động bình thường. Đây là chịu lỗi Byzantine.`);
-  }
-  mang2.dung();
-
-  /* ═══════════════════ MÀN 4 ═══════════════════ */
-  tieuDe(4, 'THỬ SỬA TRỘM DỮ LIỆU — HỆ THỐNG PHÁT HIỆN THẾ NÀO');
-
-  const { validateTransaction, hashTransaction } = await import('./wallet/transaction.js');
-  const { validateBlockStructure } = await import('./core/block.js');
-
-  console.log('  Thử 1 — Kẻ xấu sửa số tiền trong giao dịch đã ký của Alice (100 → 999999):');
-  const txGia = { ...tx, amount: 999999 };
-  console.log(`     Lớp 1 (mã định danh): ✘ ${validateTransaction(txGia)}`);
-  console.log('     Kẻ xấu khôn hơn: tính lại luôn hash cho khớp nội dung mới...');
-  const txGiaTinhVi = { ...txGia, hash: hashTransaction(txGia) };
-  console.log(`     Lớp 2 (chữ ký số) : ✘ ${validateTransaction(txGiaTinhVi)}`);
-  console.log('     → Muốn qua được lớp 2 phải có khoá riêng của Alice. Bế tắc.\n');
-
-  console.log('  Thử 2 — Kẻ xấu sửa một giao dịch ĐÃ NẰM TRONG block #1 đã được bỏ phiếu:');
-  const blockBiSua = structuredClone(n1.chain.getBlock(1)!);
-  blockBiSua.transactions[0].amount = 999999;
-  console.log(`     Nhìn bề ngoài block có vẻ nguyên vẹn? ${validateBlockStructure(blockBiSua) ?? 'CÓ (vì merkleRoot tính từ mã giao dịch, mà mã chưa đổi)'}`);
-  // Đây đúng là đường mà node thật đi: điều kiện ⑤ trong Blockchain.validateCandidate
-  console.log(`     Nhưng khi node áp dụng giao dịch lên sổ số dư: ✘ ${n1.state.clone().applyBlock(blockBiSua)}`);
-  console.log('     Kẻ xấu sửa luôn mã giao dịch cho khớp...');
-  blockBiSua.transactions[0].hash = hashTransaction(blockBiSua.transactions[0]);
-  console.log(`     → Lúc này Merkle root vỡ: ✘ ${validateBlockStructure(blockBiSua)}`);
-  console.log('     → Muốn vá tiếp phải sửa merkleRoot, mà sửa merkleRoot thì block hash đổi,');
-  console.log('       mà block hash đổi thì 3 chữ ký validator vô hiệu. Không có đường thoát.\n');
-
-  console.log('  Thử 3 — Kẻ xấu tự tạo block rồi tự nhét vào chuỗi (không xin phiếu ai):');
-  const { createBlock } = await import('./core/block.js');
-  const blockMa = createBlock({
-    height: n1.chain.nextHeight,
-    prevHash: n1.chain.latestHash,
-    transactions: [],
-    proposer: validators.leaderFor(n1.chain.nextHeight, 0).id,
-    round: 0,
+  scene(3, 'ĐỔI NGOẠI TỆ VND ⇄ THB — HOÁN ĐỔI HAI VẾ ĐỒNG THỜI (PvP)');
+  const offer = tx('bank-vn', 'swap_offer', {
+    counterparty: w('bank-th').address,
+    give: { currency: 'VND', amount: '1000000000' },
+    receive: { currency: 'THB', amount: '130000000' },
+    expiresAt: Date.now() + 600_000,
   });
-  console.log(`     Kết quả kiểm tra: ✘ ${n1.chain.addBlock(blockMa)}`);
-  console.log('     → Không có ≥ 2/3 chữ ký validator thì không node nào nhận block.\n');
+  await submitAndWait(offer);
+  say('bank-vn chào đổi 1 tỷ VND lấy 1.300.000,00 THB. 1 tỷ VND bị KHOÁ trong lệnh chào:');
+  balances('bank-vn');
+  await submitAndWait(tx('bank-th', 'swap_accept', { offerId: offer.hash }), 'th');
+  say('bank-th chấp nhận → VND sang bank-th và THB sang bank-vn trong CÙNG một giao dịch:');
+  balances('bank-vn', 'bank-th');
 
-  console.log('  Thử 4 — Người ngoài (không phải validator) bỏ phiếu:');
-  const { createVote, verifyVote } = await import('./consensus/vote.js');
-  const { keyPairFromPassphrase } = await import('./wallet/keys.js');
-  const keXau = keyPairFromPassphrase('ke-tan-cong');
-  const phieuGia = createVote({
-    type: 'precommit', height: 1, round: 0, blockHash: block1.hash,
-    validatorId: 'v9', publicKey: keXau.publicKey, privateKey: keXau.privateKey,
+  scene(4, 'PvP THẤT BẠI THÌ KHÔNG VẾ NÀO ĐƯỢC CHUYỂN');
+  const big = tx('bank-vn', 'swap_offer', {
+    counterparty: w('bank-th').address,
+    give: { currency: 'VND', amount: '100000000' },
+    receive: { currency: 'THB', amount: '99999999999' },
+    expiresAt: Date.now() + 600_000,
   });
-  console.log(`     Kết quả kiểm tra: ✘ ${verifyVote(phieuGia, validators)}`);
+  await submitAndWait(big);
+  const bad = tx('bank-th', 'swap_accept', { offerId: big.hash });
+  say(`bank-th chấp nhận khi không đủ THB → ${node('th').submitTransaction(bad) ?? 'được nhận (SAI!)'}`);
+  nonces.set('bank-th', nonces.get('bank-th')! - 1);
+  await submitAndWait(tx('bank-vn', 'swap_cancel', { offerId: big.hash }));
+  say('bank-vn huỷ lệnh chào → 100 triệu VND được hoàn lại:');
+  balances('bank-vn', 'bank-th');
 
-  console.log('  Thử 5 — Kẻ xấu mạo danh v1 (ghi validatorId "v1" nhưng ký bằng khoá của mình):');
-  const phieuMaoDanh = createVote({
-    type: 'precommit', height: 1, round: 0, blockHash: block1.hash,
-    validatorId: 'v1', publicKey: keXau.publicKey, privateKey: keXau.privateKey,
-  });
-  console.log(`     Kết quả kiểm tra: ✘ ${verifyVote(phieuMaoDanh, validators)}`);
+  scene(5, 'TẮT LEADER — MẠNG TỰ ĐỔI LEADER');
+  const h = node('vn').chain.nextHeight;
+  const leader = node('vn').chain.validatorSet.leaderFor(h, 0).id;
+  say(`Leader của block #${h} vòng 0 là ${leader}. Tắt node ${leader}…`);
+  net.setOnline(leader, false);
+  watchNode = leader === 'vn' ? 'th' : 'vn';
+  viewNode = watchNode;
+  await submitAndWait(tx('bank-vn', 'transfer', { to: w('bank-th').address, currency: 'VND', amount: '1000000', paymentId: 'INV-002', reference: '' }), watchNode);
+  const bk = node(watchNode).chain.latestBlock;
+  say(`Block #${bk.header.height} được chốt ở vòng ${bk.header.round} do ${bk.header.proposer} đề xuất, ${bk.commitVotes.length} chữ ký (thiếu ${leader}).`);
+  net.setOnline(leader, true);
+  watchNode = 'none';
+  viewNode = 'vn';
+  say(`Bật lại ${leader} → tự đồng bộ block còn thiếu, kiểm tra đủ chữ ký trước khi nhận…`);
+  while (node(leader).chain.height < node('vn').chain.height) await sleep(100);
+  say(`${leader} đã ở chiều cao ${node(leader).chain.height}, cùng hash ${node(leader).chain.latestHash.slice(0, 16)}…`);
+
+  scene(6, 'QUẢN TRỊ LIÊN MINH: ĐÓNG BĂNG TÀI KHOẢN (cần ≥ 3/4 validator)');
+  const freeze = tx('vn', 'gov_propose', { action: { type: 'set_frozen', address: w('bank-th').address, frozen: true, reason: 'Yêu cầu của cơ quan chống rửa tiền' } });
+  await submitAndWait(freeze);
+  say(`vn đề xuất đóng băng bank-th → đề xuất đang chờ: ${node('vn').chain.worldState.getProposal(freeze.hash)?.approvals.join(', ')}`);
+  await submitAndWait(tx('th', 'gov_approve', { proposalId: freeze.hash }), 'th');
+  say(`th đồng ý → ${node('vn').chain.worldState.getProposal(freeze.hash)?.approvals.join(', ')} (2/4, chưa đủ)`);
+  await submitAndWait(tx('sg', 'gov_approve', { proposalId: freeze.hash }), 'sg');
+  say(`sg đồng ý → đủ 3/4 → thực thi. bank-th frozen = ${node('vn').chain.worldState.getMember(w('bank-th').address)?.frozen}`);
+  const blocked = tx('bank-vn', 'transfer', { to: w('bank-th').address, currency: 'VND', amount: '1', paymentId: 'INV-003', reference: '' });
+  say(`bank-vn chuyển cho bank-th → ${node('vn').submitTransaction(blocked) ?? 'được nhận (SAI!)'}`);
+  nonces.set('bank-vn', nonces.get('bank-vn')! - 1);
+
+  scene(7, 'TẮT NODE RỒI BẬT LẠI — DỮ LIỆU CÒN NGUYÊN TRÊN ĐĨA');
+  const before = node('my').chain.height;
+  node('my').stop();
+  stores.get('my')!.close();
+  say(`Đã tắt node my ở chiều cao ${before} và đóng file ${join(dir, 'my.db')}.`);
+  const reborn = startNode('my');
+  say(`Khởi động lại từ file: chiều cao ${reborn.chain.height}, stateRoot khớp block mới nhất, số dư bank-vn:`);
+  viewNode = 'my';
+  balances('bank-vn');
+  viewNode = 'vn';
+
+  scene(8, 'SỬA TRỘM DỮ LIỆU — KIỂM TOÁN PHÁT HIỆN NGAY');
+  say('Kẻ xấu mở file chain.db của node my và sửa số tiền trong block #1:');
+  say(`   ${node('my').chain.tamperForDemo(1) ?? 'đã sửa số tiền của giao dịch đầu tiên trong block #1 ngay trong file SQLite'}`);
+  const r1 = node('my').chain.verifyChain();
+  const r2 = node('vn').chain.verifyChain();
+  say(`verify trên my: ${r1.valid ? 'hợp lệ (SAI!)' : `✖ ${r1.error}`}`);
+  say(`verify trên vn: ${r2.valid ? `✔ hợp lệ (${r2.checkedBlocks} block)` : r2.error}`);
+  say('Mỗi node giữ bản sao riêng và tự kiểm chứng ⇒ sửa một nơi không lừa được cả mạng.');
 
   console.log('');
   line('═');
-  console.log('  HẾT DEMO. Muốn xem mạng thật chạy trên 4 tiến trình:  npm run start:all');
+  say('Xong. Chạy mạng thật nhiều tiến trình:  npm run testnet && npm run start:all');
   line('═');
-  console.log('');
+  for (const n of nodes.values()) n.stop();
+  for (const s of stores.values()) s.close();
+  rmSync(dir, { recursive: true, force: true });
   process.exit(0);
 }
 
-main();
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

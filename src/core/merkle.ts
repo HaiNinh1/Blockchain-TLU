@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · CORE]  merkle.ts — Cây Merkle
+   [THÀNH VIÊN 3 · CẤU TRÚC DỮ LIỆU]  merkle.ts — Cây Merkle
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Gộp N giao dịch thành ĐÚNG MỘT hash gọi là "Merkle root".
    • Ai gọi file này?  core/block.ts (lúc tạo block và lúc kiểm tra block)
@@ -61,7 +61,7 @@ export function merkleProof(txHashes: string[], index: number): { hash: string; 
       const trai = tang[i];
       const phai = i + 1 < tang.length ? tang[i + 1] : trai;
 
-      // Nếu giao dịch ta quan tâm nằm ở cặp này → ghi lại hash của "người anh em"
+      // Nếu giao dịch ta quan tâm nằm ở cặp này → ghi lại hash của bên kia
       if (i === viTri || i + 1 === viTri) {
         bangChung.push(viTri === i ? { hash: phai, position: 'right' } : { hash: trai, position: 'left' });
         viTri = tangTren.length; // vị trí mới ở tầng trên

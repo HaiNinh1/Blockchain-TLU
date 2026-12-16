@@ -1,15 +1,17 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · TẬP VALIDATOR]  validatorSet.ts — Danh sách người bỏ phiếu
+   [THÀNH VIÊN 3 · TẬP VALIDATOR]  validatorSet.ts — Danh sách người bỏ phiếu
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Trả lời 3 câu: AI được bỏ phiếu? CẦN BAO NHIÊU phiếu?
                        AI là leader lúc này?
-   • Ai gọi file này?  consensus/engine.ts, consensus/vote.ts,
+   • Ai gọi file này?  consensus/engine.ts, consensus/vote.ts, consensus/proposal.ts,
                        core/blockchain.ts, network/node.ts, network/api.ts
+   • Tập validator KHÔNG cố định: nó được đọc từ sổ cái ở mỗi chiều cao, nên
+     liên minh có thể thêm/bớt validator bằng giao dịch quản trị (≥ 2/3 đồng ý).
    • File này gọi ai?  Không gọi ai (chỉ tính toán trên danh sách có sẵn)
 
    ═══════════════════════════════════════════════════════════════════════════
-   📐 HAI CÔNG THỨC PHẢI THUỘC
-   ═══════════════════════════════════════════════════════════════════════════
+   📐 HAI CÔNG THỨC
+   ══════════════════════════════════════════════════════════════════════════
    ① N = 3f + 1   → với N = 4 validator thì f = 1 (chịu được 1 node hỏng)
 
       Vì sao? Ta chỉ dám chờ N − f phản hồi (f node có thể chết, chờ mãi không
@@ -26,6 +28,7 @@
       Người trung thực không bỏ phiếu hai lần ⇒ không thể có hai block khác
       nhau cùng đạt ngưỡng ở cùng một chiều cao ⇒ chuỗi không bao giờ phân nhánh.
    ═══════════════════════════════════════════════════════════════════════════ */
+import { hashObject } from '../core/hash.js';
 import type { ValidatorInfo } from '../types.js';
 
 export class ValidatorSet {
@@ -64,6 +67,14 @@ export class ValidatorSet {
     return this.get(id)?.publicKey;
   }
 
+  /**
+   * "Vân tay" của tập validator — ghi vào header mỗi block (validatorsHash) để ai
+   * đọc block cũng biết block đó phải do tập validator nào ký.
+   */
+  hash(): string {
+    return hashObject(this.validators.map((v) => ({ id: v.id, publicKey: v.publicKey })));
+  }
+
   /* ═══════════════════════════════════════════════════════════════════════
      CHỌN LEADER — người có quyền đề xuất block
 
@@ -74,10 +85,10 @@ export class ValidatorSet {
      • Tăng ROUND (vòng bỏ phiếu lại) → cũng đổi leader
        ⇒ leader chết thì người kế tiếp lên thay. Đây chính là VIEW CHANGE.
 
-     Ví dụ với 4 validator [v1, v2, v3, v4]:
-        block #1 vòng 0 → (1+0)%4 = 1 → v2 làm leader
-        block #1 vòng 1 → (1+1)%4 = 2 → v3 thay thế (nếu v2 hỏng)
-        block #2 vòng 0 → (2+0)%4 = 2 → v3 làm leader
+     Ví dụ với 4 validator đã sắp theo id [my, sg, th, vn]:
+        block #1 vòng 0 → (1+0)%4 = 1 → sg làm leader
+        block #1 vòng 1 → (1+1)%4 = 2 → th thay thế (nếu sg hỏng)
+        block #2 vòng 0 → (2+0)%4 = 2 → th làm leader
      ═══════════════════════════════════════════════════════════════════════ */
   leaderFor(height: number, round: number): ValidatorInfo {
     return this.validators[(height + round) % this.size];

@@ -4,3 +4,8 @@ logs/
 *.log
 .DS_Store
 .omc/
+# Mạng sinh ra bởi `npm run testnet` — chứa KHOÁ BÍ MẬT, không đưa lên git
+testnet/
+# File tạm của báo cáo
+report/build/
+~$*.docx

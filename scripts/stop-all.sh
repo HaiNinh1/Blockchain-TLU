@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
+# Dừng mọi node do start-all.sh khởi động (gửi SIGTERM → node đóng cơ sở dữ liệu an toàn)
 cd "$(dirname "$0")/.."
-for id in v1 v2 v3 v4; do
-  if [ -f "logs/$id.pid" ]; then
-    pid=$(cat "logs/$id.pid")
-    kill "$pid" 2>/dev/null && echo "  Da dung $id (PID $pid)" || echo "  $id khong con chay"
-    rm -f "logs/$id.pid"
-  fi
+DIR="${TESTNET_DIR:-testnet}"
+shopt -s nullglob
+for pidfile in "$DIR"/logs/*.pid; do
+  id="$(basename "$pidfile" .pid)"
+  pid="$(cat "$pidfile")"
+  kill "$pid" 2>/dev/null && echo "  Đã dừng $id (PID $pid)" || echo "  $id không còn chạy"
+  rm -f "$pidfile"
 done

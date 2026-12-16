@@ -1,23 +1,24 @@
 {
-  "name": "mini-blockchain-voting",
-  "version": "1.0.0",
+  "name": "blockchain-tlu-interbank",
+  "version": "2.0.0",
   "private": true,
-  "description": "Blockchain mini voi co che dong thuan bo phieu (PBFT rut gon) - bai tap De Z",
+  "description": "Mạng thanh toán liên ngân hàng xuyên biên giới trên blockchain liên minh, đồng thuận BFT kiểu Tendermint (bài tập lớn Nhóm 8 - TLU)",
   "type": "module",
   "scripts": {
-    "node1": "tsx src/main.ts v1",
-    "node2": "tsx src/main.ts v2",
-    "node3": "tsx src/main.ts v3",
-    "node4": "tsx src/main.ts v4",
-    "cli": "tsx src/cli/index.ts",
+    "testnet": "tsx src/cli/index.ts testnet",
+    "node": "tsx --disable-warning=ExperimentalWarning src/main.ts --config",
     "start:all": "bash scripts/start-all.sh",
     "stop:all": "bash scripts/stop-all.sh",
-    "logs": "tail -f logs/*.log",
+    "logs": "tail -f testnet/logs/*.log",
+    "cli": "tsx --disable-warning=ExperimentalWarning src/cli/index.ts",
+    "demo": "tsx --disable-warning=ExperimentalWarning src/demo.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.json",
-    "demo": "tsx src/demo.ts"
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --disable-warning=ExperimentalWarning dist/src/main.js --config",
+    "report": "uv run scripts/md2docx.py",
+    "reset": "bash scripts/reset.sh"
   },
   "dependencies": {
     "express": "^4.19.2"
@@ -27,6 +28,9 @@
     "@types/node": "^22.10.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^3.2.7"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }
