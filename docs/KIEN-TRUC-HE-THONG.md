@@ -203,16 +203,16 @@ stateDiagram-v2
 Mỗi khi có bản tin mới hoặc hết giờ, bộ máy duyệt các quy tắc theo thứ tự. Quy tắc đầu tiên thoả mãn
 được áp dụng, rồi lặp lại cho tới khi không còn quy tắc nào. Mỗi quy tắc chỉ kích hoạt một lần mỗi vòng.
 
-| # | Điều kiện | Hành động |
-|---|---|---|
-| 1 | ≥ 2/3 precommit cho block B ở **bất kỳ** vòng nào | Chốt B kèm các phiếu đó làm bằng chứng |
-| 2 | ≥ f + 1 validator đã ở vòng r' > r | Nhảy sang vòng r' |
-| 3 | Đang chờ đề xuất, nhận đề xuất mới (`polRound = −1`) | Prevote B nếu hợp lệ **và** (chưa khoá hoặc đang khoá chính B); ngược lại NIL |
-| 4 | Đang chờ đề xuất, nhận đề xuất lại kèm `polRound` đã có 2/3 prevote | Prevote B nếu hợp lệ **và** khoá của mình không mới hơn `polRound` (hoặc khoá chính B) |
-| 5 | Thấy ≥ 2/3 prevote bất kỳ ở vòng này | Bấm giờ chờ prevote |
-| 6 | ≥ 2/3 prevote cho block của đề xuất vòng này | **Khoá** B (nếu đang ở bước prevote), precommit B; ghi `validBlock`; lưu khoá xuống đĩa |
-| 7 | ≥ 2/3 prevote NIL | Precommit NIL |
-| 8 | Thấy ≥ 2/3 precommit bất kỳ ở vòng này | Bấm giờ chờ precommit; hết giờ thì sang vòng mới |
+| # | Điều kiện | Hành động | Hàm trong `engine.ts` |
+|---|---|---|---|
+| 1 | ≥ 2/3 precommit cho block B ở **bất kỳ** vòng nào | Chốt B kèm các phiếu đó làm bằng chứng | `tryCommitBlock` |
+| 2 | ≥ f + 1 validator đã ở vòng r' > r | Nhảy sang vòng r' | `trySkipRound` |
+| 3 | Đang chờ đề xuất, nhận đề xuất mới (`polRound = −1`) | Prevote B nếu hợp lệ **và** (chưa khoá hoặc đang khoá chính B); ngược lại NIL | `tryPrevoteNewBlock` |
+| 4 | Đang chờ đề xuất, nhận đề xuất lại kèm `polRound` đã có 2/3 prevote | Prevote B nếu hợp lệ **và** khoá của mình không mới hơn `polRound` (hoặc khoá chính B) | `tryPrevoteReproposedBlock` |
+| 5 | Thấy ≥ 2/3 prevote bất kỳ ở vòng này | Bấm giờ chờ prevote | `armPrevoteTimer` |
+| 6 | ≥ 2/3 prevote cho block của đề xuất vòng này | **Khoá** B (nếu đang ở bước prevote), precommit B; ghi `validBlock`; lưu khoá xuống đĩa | `tryLockAndPrecommit` |
+| 7 | ≥ 2/3 prevote NIL | Precommit NIL | `tryPrecommitNil` |
+| 8 | Thấy ≥ 2/3 precommit bất kỳ ở vòng này | Bấm giờ chờ precommit; hết giờ thì sang vòng mới | `armPrecommitTimer` |
 
 Leader của vòng mới **bắt buộc đề xuất lại `validBlock`** nếu có (kèm `polRound`), thay vì dựng block mới.
 

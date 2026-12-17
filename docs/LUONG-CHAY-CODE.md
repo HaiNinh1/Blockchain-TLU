@@ -78,10 +78,10 @@ Ví dụ block #5, vòng 0: leader = `validators[(5 + 0) mod 4]` trên danh sác
 | C2 | Leader | Lấy tối đa 200 giao dịch theo thứ tự đến, áp dụng thử lên bản sao sổ cái, bỏ giao dịch hỏng, tính `txRoot` và `stateRoot`, ký block | `buildAndPropose` → `Blockchain.buildBlock` → `core/block.ts › createBlock`, `signBlock` |
 | C3 | Leader | Ký đề xuất qua bộ ký chống ký đôi, phát cho cả mạng. Log `① ĐỀ XUẤT` | `propose` → `PrivValidator.sign` → `broadcast` |
 | C4 | Mọi validator | Xác minh đề xuất: đúng leader, chữ ký đúng | `handleProposal` → `addProposal` → `consensus/proposal.ts › verifyProposal` |
-| C5 | Mọi validator | Kiểm block 5 cửa (cấu trúc · vị trí · thời gian · validator · áp dụng thử lên bản sao sổ cái, so `stateRoot`). Hợp lệ và không bị khoá vào block khác → prevote block, ngược lại prevote NIL. Log `② PREVOTE` hoặc `② PHIẾU TRẮNG` | `applyRules` → `isValid` → `Blockchain.validateCandidate` → `castVote` |
+| C5 | Mọi validator | Kiểm block 5 cửa (cấu trúc · vị trí · thời gian · validator · áp dụng thử lên bản sao sổ cái, so `stateRoot`). Hợp lệ và không bị khoá vào block khác → prevote block, ngược lại prevote NIL. Log `② PREVOTE` hoặc `② PHIẾU TRẮNG` | `applyRules` → `tryPrevoteNewBlock` → `isValid` → `Blockchain.validateCandidate`, rồi `prevote` → `castVote` |
 | C6 | Mọi validator | Nhận phiếu, kiểm chữ ký, chặn phiếu trùng (một người hai phiếu khác nhau → `⚠ GIAN LẬN`) | `handleVote` → `addVote` → `consensus/vote.ts › verifyVote` |
-| C7 | Mọi validator | Thấy ≥ 3 prevote cho block → **KHOÁ** block (ghi `consensus-lock.json`) và precommit. Log `③ PRECOMMIT` | `applyRules` (quy tắc polka) → `saveLock` → `precommit` |
-| C8 | Mọi validator | Thấy ≥ 3 precommit cho block ở **bất kỳ vòng nào** → chốt | `applyRules` (quy tắc chốt) → `decide` |
+| C7 | Mọi validator | Thấy ≥ 3 prevote cho block → **KHOÁ** block (ghi `consensus-lock.json`) và precommit. Log `③ PRECOMMIT` | `applyRules` → `tryLockAndPrecommit` → `precommit` → `saveLock` |
+| C8 | Mọi validator | Thấy ≥ 3 precommit cho block ở **bất kỳ vòng nào** → chốt | `applyRules` → `tryCommitBlock` → `decide` |
 | C9 | Mọi validator | `commitBlock`: chạy lại 5 cửa + cửa 6 (bằng chứng ≥ 2/3 precommit hợp lệ), ghi block + ảnh chụp sổ cái + chỉ mục giao dịch trong **một** giao dịch SQLite. Log `④ CHỐT BLOCK ✔` | `Blockchain.commitBlock` → `vote.ts › verifyCommitProof` → `SqliteBlockStore.saveBlock` |
 | C10 | Mọi validator | Bỏ giao dịch đã vào block khỏi hàng đợi, kiểm lại phần còn lại, sang chiều cao kế tiếp sau 300 ms | `Mempool.update` → `startHeight(h + 1)` |
 
@@ -97,15 +97,19 @@ nằm trong block mà không cần tải cả block (`core/merkle.ts › merkleP
 
 ## LUỒNG 3 — Hoán đổi ngoại tệ PvP
 
-| # | Lệnh | Sổ cái làm gì (`ledger/state.ts › execute`) |
+| # | Lệnh | Sổ cái làm gì (`ledger/state.ts`: `applySwapOffer`, `applySwapAccept`, `applySwapCancel`) |
 |---|---|---|
 | 1 | `swap-offer --from bank-vn --to bank-th --give 100000000:VND --receive 130000:THB` | Kiểm tra hai bên là thành viên đang hoạt động, hai đồng tiền khác nhau, hạn trong tương lai. **Trừ 100 triệu VND của bank-vn vào ký quỹ** của lệnh chào. Mã lệnh chào = mã băm giao dịch |
 | 2 | `swap-accept --from bank-th --offer <mã>` | Chỉ đúng đối tác được chỉ định, lệnh còn hạn. Trong **cùng một giao dịch**: trừ 130.000 THB của bank-th → cộng cho bank-vn, chuyển VND ký quỹ → bank-th, xoá lệnh chào |
 | 2' | bank-th thiếu THB | Kiểm tra số dư **trước khi** chuyển vế nào → lỗi *"Số dư THB không đủ … — không vế nào được chuyển"*. VND vẫn nằm trong ký quỹ |
 | 3 | `swap-cancel --from bank-vn --offer <mã>` | Một trong hai bên của lệnh chào huỷ (kể cả khi đã hết hạn; người ngoài cuộc không huỷ được) → hoàn VND ký quỹ cho người chào |
 
-Tính "tất cả hoặc không" có được vì `applyTransaction` chạy trên **bản sao** (`clone()`) rồi mới thay
-bản gốc (`replaceWith`). Lỗi ở bất kỳ bước nào thì bản sao bị bỏ.
+Tính "tất cả hoặc không" có ở hai mức:
+
+- **Một giao dịch** (`applyTransaction`): kiểm tra **đủ mọi điều kiện trước**, rồi mới ghi. Sai điều kiện nào
+  thì trả lý do ngay khi chưa sửa gì, nên sổ cái không đổi.
+- **Một block** (`core/blockchain.ts › executeBlock`): áp dụng lần lượt từng giao dịch lên **bản sao** (`clone()`) của sổ cái.
+  Một giao dịch lỗi thì bỏ cả bản sao. Chỉ khi chốt, `commitBlock` mới thay sổ cái cũ bằng bản sao đó.
 
 ---
 
@@ -114,8 +118,8 @@ bản gốc (`replaceWith`). Lỗi ở bất kỳ bước nào thì bản sao b�
 | # | Lệnh | Ở đâu |
 |---|---|---|
 | 1 | `gov-propose --from node-vn --action freeze --member bank-th --reason "AML"` | CLI dùng **khoá node** `testnet/nodes/vn/node-key.json` → `buildGovAction` → giao dịch `gov_propose` |
-| 2 | Sổ cái kiểm tra người gửi là validator, hành động hợp lệ ngay lúc này, tạo đề xuất với 1 phiếu đồng ý | `state.ts › execute` → `checkGovAction` → `recordApproval` |
-| 3 | `gov-approve --from node-th --proposal <mã>` → 2 phiếu | `recordApproval` |
+| 2 | Sổ cái kiểm tra người gửi là validator, hành động hợp lệ ngay lúc này, tạo đề xuất với 1 phiếu đồng ý | `state.ts › applyGovPropose` → `checkGovAction` → `recordApproval` |
+| 3 | `gov-approve --from node-th --proposal <mã>` → 2 phiếu | `applyGovApprove` → `recordApproval` |
 | 4 | `gov-approve --from node-sg …` → 3 phiếu = quorum. **Kiểm tra lại** hành động với trạng thái hiện tại rồi thực thi trong cùng block | `recordApproval` → `checkGovAction` → `executeGov` |
 
 Nếu hành động là thêm hoặc bớt validator thì `commitBlock` dựng lại `ValidatorSet` từ sổ cái
@@ -186,20 +190,20 @@ nó không có chữ ký của 2/3 validator cho nội dung mới.
 | Băm JSON giống nhau trên mọi máy | `core/hash.ts › canonicalize` |
 | Địa chỉ ví sinh từ khoá công khai | `ledger/keys.ts › addressFromPublicKey` |
 | Giao dịch giả chữ ký bị chặn | `ledger/transaction.ts › validateTransaction` |
-| Phát lại giao dịch cũ bị chặn | `ledger/state.ts › execute` (nonce) |
-| Gửi trùng lệnh thanh toán bị chặn | `ledger/state.ts › execute` (`paymentId`) |
-| Chỉ NHTW phát hành đồng tiền của mình | `ledger/state.ts › execute` (`mint`) |
-| Tiền bị khoá khi chào PvP | `ledger/state.ts › execute` (`swap_offer`) |
+| Phát lại giao dịch cũ bị chặn | `ledger/state.ts › applyTransaction` (nonce) |
+| Gửi trùng lệnh thanh toán bị chặn | `ledger/state.ts › applyTransfer` (`paymentId`) |
+| Chỉ NHTW phát hành đồng tiền của mình | `ledger/state.ts › applyMint` |
+| Tiền bị khoá khi chào PvP | `ledger/state.ts › applySwapOffer` |
 | Biểu quyết đủ 2/3 thì thực thi | `ledger/state.ts › recordApproval`, `executeGov` |
 | Chọn leader | `consensus/validatorSet.ts › leaderFor` |
 | Đếm phiếu | `consensus/vote.ts › majorityBlock` |
-| Khoá block | `consensus/engine.ts › applyRules` (quy tắc polka), `saveLock` |
+| Khoá block | `consensus/engine.ts › tryLockAndPrecommit`, `saveLock` |
 | Không ký đôi | `consensus/signer.ts › PrivValidator.sign` |
 | Hết giờ, đổi leader | `consensus/engine.ts › onTimeout` |
 | Kiểm block trước khi ghi | `core/blockchain.ts › validateCandidate`, `commitBlock` |
 | Ghi đĩa nguyên tử | `core/storage.ts › SqliteBlockStore.saveBlock` |
 | Xác thực bản tin giữa các node | `network/auth.ts › signRequest`, `verifyRequest` |
 | Giữ thứ tự giao dịch khi lan truyền | `network/p2p.ts › enqueueTx`, `drain` |
-| Đồng bộ chuỗi | `network/node.ts › syncOnce` |
+| Đồng bộ chuỗi | `network/node.ts › syncOnce`, `syncWithPeer`, `applyBlocks` |
 | Kiểm toán toàn chuỗi | `core/blockchain.ts › verifyChain` |
 | Sinh mạng mới | `config/testnet.ts › generateTestnet` |

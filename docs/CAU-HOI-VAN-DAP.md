@@ -22,7 +22,7 @@ Mạng có cấp phép: chỉ 4 validator đã biết danh tính được bỏ p
 
 **A4. Ai tạo ra tiền trên chuỗi? Tiền đó có giá trị không?**
 Chỉ NHTW phát hành đồng tiền của nước mình, và chỉ khi NHTM đã nộp dự trữ thật ở ngoài chuỗi. 1 token VND
-= 1 VND dự trữ. Khi rút, token được chuyển về NHTW và bị `burn`. → `state.ts › execute (mint, burn)`
+= 1 VND dự trữ. Khi rút, token được chuyển về NHTW và bị `burn`. → `state.ts › applyMint`, `applyBurn`
 
 **A5. Vì sao ngân hàng chịu dùng hệ thống này?**
 (1) Giải phóng vốn chôn trong tài khoản nostro. (2) PvP loại bỏ rủi ro Herstatt (giao tiền một vế mà
@@ -168,8 +168,9 @@ tuyệt đối, nên nhóm lưu số nguyên ở đơn vị nhỏ nhất dạng 
 nằm trong ký quỹ. Bên chào có thể huỷ để lấy lại. → `state.ts`, kiểm thử PvP
 
 **C6. "Tất cả hoặc không" được làm thế nào trong code?**
-Giao dịch được áp dụng lên **bản sao** sổ cái (`clone`). Thành công mới thay bản gốc. Block cũng vậy:
-một giao dịch lỗi thì cả block bị từ chối.
+Một giao dịch: `applyTransaction` kiểm tra **đủ mọi điều kiện trước**, rồi mới ghi. Sai điều kiện nào thì trả
+lý do khi chưa sửa gì. Cả block: chạy lần lượt trên **bản sao** sổ cái (`clone`), một giao dịch lỗi thì bỏ cả bản sao.
+→ `ledger/state.ts › applyTransaction`, `core/blockchain.ts › executeBlock`
 
 **C7. Mempool khác "danh sách chờ" bình thường chỗ nào?**
 Mempool giữ một *trạng thái chờ* = sổ cái + mọi giao dịch đang chờ. Giao dịch mới phải áp dụng được lên
