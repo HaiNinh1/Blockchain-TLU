@@ -54,10 +54,14 @@ export class BlockchainNode {
   readonly engine: ConsensusEngine;
   readonly transport: Transport;
   readonly startedAt = Date.now();
+  private readonly log: LogFn;
+
+  // Các việc chạy định kỳ (đồng bộ, gửi lại giao dịch) — giữ lại để stop() tắt được
   private timers: NodeJS.Timeout[] = [];
+
+  // Mỗi lúc chỉ chạy MỘT lượt đồng bộ; có yêu cầu đến giữa chừng thì ghi nhớ để chạy thêm lượt nữa
   private syncing = false;
   private syncQueued = false;
-  private readonly log: LogFn;
 
   constructor(private readonly opts: NodeOptions) {
     this.nodeId = opts.nodeId;
@@ -74,24 +78,15 @@ export class BlockchainNode {
     this.signer = new PrivValidator(opts.key, opts.dataDir ? join(opts.dataDir, 'signer-state.json') : undefined);
     this.transport = typeof opts.transport === 'function' ? opts.transport(this) : opts.transport;
 
-    const walFile = opts.dataDir ? join(opts.dataDir, 'consensus-lock.json') : undefined;
     this.engine = new ConsensusEngine({
       selfId: opts.nodeId,
       signer: this.signer,
       chain: this.chain,
       mempool: this.mempool,
-      broadcast: (msg) => this.transport.broadcast(msg),
-      log: (e, m, d) => this.log(e, m, d),
+      broadcast: (message) => this.transport.broadcast(message),
+      log: (event, message, detail) => this.log(event, message, detail),
       requestSync: () => this.requestSync(),
-      wal: walFile
-        ? {
-            load: () => (existsSync(walFile) ? (JSON.parse(readFileSync(walFile, 'utf8')) as LockState) : undefined),
-            save: (s) => {
-              writeFileSync(`${walFile}.tmp`, JSON.stringify(s));
-              renameSync(`${walFile}.tmp`, walFile);
-            },
-          }
-        : undefined,
+      wal: opts.dataDir ? createLockFile(join(opts.dataDir, 'consensus-lock.json')) : undefined,
       config: opts.engineConfig,
     });
   }
@@ -99,7 +94,7 @@ export class BlockchainNode {
   /** validator / observer / unknown — đọc từ sổ cái hiện tại */
   get role(): 'validator' | 'observer' | 'unknown' {
     if (this.chain.validatorSet.has(this.nodeId)) return 'validator';
-    if (this.chain.worldState.getObservers().some((o) => o.id === this.nodeId)) return 'observer';
+    if (this.chain.worldState.getObservers().some((observer) => observer.id === this.nodeId)) return 'observer';
     return 'unknown';
   }
 
@@ -108,15 +103,17 @@ export class BlockchainNode {
     this.timers.push(setInterval(() => void this.syncOnce(), this.opts.syncIntervalMs ?? 3000));
     this.timers.push(setInterval(() => this.regossip(), this.opts.txRegossipMs ?? 5000));
     void this.syncOnce();
+    const validators = this.chain.validatorSet;
     this.log(
       'KHỞI ĐỘNG',
-      `Node ${this.nodeId} (${this.role}) — chuỗi ${this.chain.chainId}, chiều cao ${this.chain.height}, cần ${this.chain.validatorSet.quorum}/${this.chain.validatorSet.size} phiếu để chốt block`,
+      `Node ${this.nodeId} (${this.role}) — chuỗi ${this.chain.chainId}, chiều cao ${this.chain.height}, ` +
+        `cần ${validators.quorum}/${validators.size} phiếu để chốt block`,
     );
   }
 
   stop(): void {
     this.engine.stop();
-    for (const t of this.timers) clearInterval(t);
+    for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
   }
 
@@ -124,11 +121,15 @@ export class BlockchainNode {
   submitTransaction(tx: Transaction, gossip = true): string | null {
     if (!tx || typeof tx !== 'object' || typeof tx.hash !== 'string') return 'Giao dịch không hợp lệ';
     if (this.mempool.has(tx.hash)) return null; // đã có → không lan truyền lại (tránh vòng lặp)
-    const done = this.chain.findTx(tx.hash);
-    if (done) return `Giao dịch đã nằm trong block #${done.height}`;
-    const err = this.mempool.add(tx);
-    if (err) return err;
-    this.log('GIAO DỊCH', `Nhận ${tx.type} ${tx.hash.slice(0, 10)} từ ${tx.from.slice(0, 10)}… → vào hàng đợi (${this.mempool.size()} đang chờ)`);
+    const committed = this.chain.findTx(tx.hash);
+    if (committed) return `Giao dịch đã nằm trong block #${committed.height}`;
+    const error = this.mempool.add(tx);
+    if (error) return error;
+    this.log(
+      'GIAO DỊCH',
+      `Nhận ${tx.type} ${tx.hash.slice(0, 10)} từ ${tx.from.slice(0, 10)}… → ` +
+        `vào hàng đợi (${this.mempool.size()} đang chờ)`,
+    );
     if (gossip) this.transport.broadcast({ type: 'tx', payload: tx });
     this.engine.notifyNewTransaction();
     return null;
@@ -163,7 +164,9 @@ export class BlockchainNode {
 
   /** Khoá công khai của một node (validator hoặc quan sát) — để xác thực yêu cầu /p2p */
   nodePublicKey(id: string): string | undefined {
-    return this.chain.validatorSet.publicKeyOf(id) ?? this.chain.worldState.getObservers().find((o) => o.id === id)?.publicKey;
+    const validatorKey = this.chain.validatorSet.publicKeyOf(id);
+    if (validatorKey !== undefined) return validatorKey;
+    return this.chain.worldState.getObservers().find((observer) => observer.id === id)?.publicKey;
   }
 
   /** Yêu cầu đồng bộ sớm (gom nhiều yêu cầu liên tiếp thành một) */
@@ -185,30 +188,8 @@ export class BlockchainNode {
     this.syncing = true;
     try {
       for (const peerId of this.transport.peers()) {
-        const status = await this.transport.status(peerId);
-        if (!status || status.height <= this.chain.height) continue;
-        let added = 0;
-        let bad = false;
-        while (this.chain.height < status.height && !bad) {
-          const blocks = await this.transport.blocks(peerId, this.chain.nextHeight, 100);
-          if (blocks.length === 0) break;
-          for (const block of blocks) {
-            if (block?.header?.height !== this.chain.nextHeight) continue; // đã có (do đồng thuận chốt song song)
-            const err = this.chain.commitBlock(block);
-            if (err) {
-              this.log('ĐỒNG BỘ', `Từ chối block #${block.header?.height} do ${peerId} gửi: ${err}`);
-              bad = true;
-              break;
-            }
-            this.mempool.update(block.transactions);
-            added++;
-          }
-        }
-        if (added > 0) {
-          this.log('ĐỒNG BỘ', `Tải ${added} block từ ${peerId}, đã kiểm chữ ký đầy đủ → chiều cao ${this.chain.height}`);
-          this.engine.notifyChainAdvanced();
-        }
-        if (!bad && this.chain.height >= status.height) break; // đã bắt kịp
+        const caughtUp = await this.syncWithPeer(peerId);
+        if (caughtUp) break;
       }
     } finally {
       this.syncing = false;
@@ -219,6 +200,47 @@ export class BlockchainNode {
     }
   }
 
+  /**
+   * Tải các block mình còn thiếu từ MỘT peer.
+   * Trả về true nếu đã bắt kịp peer này (khỏi hỏi ai nữa); false = nên thử peer kế tiếp.
+   */
+  private async syncWithPeer(peerId: string): Promise<boolean> {
+    const status = await this.transport.status(peerId);
+    if (!status || status.height <= this.chain.height) return false; // không liên lạc được, hoặc không cao hơn mình
+
+    let addedCount = 0;
+    let foundBadBlock = false;
+    while (this.chain.height < status.height && !foundBadBlock) {
+      const blocks = await this.transport.blocks(peerId, this.chain.nextHeight, 100);
+      if (blocks.length === 0) break;
+      const result = this.applyBlocks(blocks, peerId);
+      addedCount += result.addedCount;
+      foundBadBlock = result.foundBadBlock;
+    }
+
+    if (addedCount > 0) {
+      this.log('ĐỒNG BỘ', `Tải ${addedCount} block từ ${peerId}, đã kiểm chữ ký đầy đủ → chiều cao ${this.chain.height}`);
+      this.engine.notifyChainAdvanced();
+    }
+    return !foundBadBlock && this.chain.height >= status.height;
+  }
+
+  /** Nối một trang block vào chuỗi theo thứ tự. Gặp block sai thì dừng ngay: các block sau nối tiếp nó, không dùng được */
+  private applyBlocks(blocks: Block[], peerId: string): { addedCount: number; foundBadBlock: boolean } {
+    let addedCount = 0;
+    for (const block of blocks) {
+      if (block?.header?.height !== this.chain.nextHeight) continue; // đã có (do đồng thuận chốt song song)
+      const error = this.chain.commitBlock(block);
+      if (error) {
+        this.log('ĐỒNG BỘ', `Từ chối block #${block.header.height} do ${peerId} gửi: ${error}`);
+        return { addedCount, foundBadBlock: true };
+      }
+      this.mempool.update(block.transactions);
+      addedCount++;
+    }
+    return { addedCount, foundBadBlock: false };
+  }
+
   /** Gửi lại giao dịch đang chờ — phòng khi bản tin lần đầu bị rơi */
   private regossip(): void {
     if (this.role !== 'validator') return;
@@ -226,7 +248,7 @@ export class BlockchainNode {
   }
 
   status() {
-    const c = this.engine.getState();
+    const consensus = this.engine.getState();
     return {
       nodeId: this.nodeId,
       role: this.role,
@@ -236,7 +258,12 @@ export class BlockchainNode {
       latestHash: this.chain.latestHash,
       latestTime: this.chain.latestBlock.header.timestamp,
       mempool: this.mempool.size(),
-      consensus: { round: c.round, step: c.step, leader: c.leader, lockedRound: c.lockedRound },
+      consensus: {
+        round: consensus.round,
+        step: consensus.step,
+        leader: consensus.leader,
+        lockedRound: consensus.lockedRound,
+      },
       validators: this.chain.validatorSet.size,
       quorum: this.chain.validatorSet.quorum,
       peers: this.transport.peers(),
@@ -244,4 +271,22 @@ export class BlockchainNode {
       uptimeSec: Math.round((Date.now() - this.startedAt) / 1000),
     };
   }
+}
+
+/**
+ * Nơi cất khoá đồng thuận trên đĩa, để node tắt rồi bật lại vẫn nhớ mình đang khoá block nào.
+ * Ghi ra file tạm rồi mới đổi tên: node sập giữa lúc ghi thì file cũ vẫn còn nguyên.
+ */
+function createLockFile(filePath: string) {
+  return {
+    load(): LockState | undefined {
+      if (!existsSync(filePath)) return undefined;
+      return JSON.parse(readFileSync(filePath, 'utf8')) as LockState;
+    },
+    save(state: LockState): void {
+      const tempPath = `${filePath}.tmp`;
+      writeFileSync(tempPath, JSON.stringify(state));
+      renameSync(tempPath, filePath);
+    },
+  };
 }
