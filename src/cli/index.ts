@@ -12,6 +12,9 @@
    • Ai gọi file này?  Người dùng: npm run cli -- <lệnh>
    • File này gọi ai?  REST API của node, config/testnet.ts, ledger/*
 
+   👉 Đọc theo thứ tự: bảng `commands` (mỗi lệnh một hàm) → `send` (ký và gửi)
+      → `signerKey` (lấy khoá) → `runScenario` (kịch bản demo, cuối file).
+
    Chạy `npm run cli -- help` để xem hướng dẫn.
    ═══════════════════════════════════════════════════════════════════════════ */
 import { existsSync } from 'node:fs';
@@ -21,96 +24,180 @@ import { formatUnits, parseUnits } from '../ledger/amount.js';
 import { generateKeyPair, type KeyPair } from '../ledger/keys.js';
 import { encryptKey, loadKeyPair, plainKeyFile, readKeyFile, saveKeyFile } from '../ledger/keystore.js';
 import { createTransaction } from '../ledger/transaction.js';
-import type { Currency, GovAction, Member, Transaction, TxPayloadMap, TxType } from '../types.js';
+import type { Currency, GovAction, Leg, Member, Transaction, TxPayloadMap, TxType } from '../types.js';
 
 /* ── Đọc tham số dòng lệnh ──────────────────────────────────────────────── */
-const argv = process.argv.slice(2);
-const positional: string[] = [];
-const flags: Record<string, string | true> = {};
-for (let i = 0; i < argv.length; i++) {
-  const a = argv[i];
-  if (a.startsWith('--')) {
-    const key = a.slice(2);
-    const next = argv[i + 1];
-    if (next !== undefined && !next.startsWith('--')) {
-      flags[key] = next;
-      i++;
-    } else flags[key] = true;
-  } else positional.push(a);
+interface ParsedArguments {
+  /** Các từ không thuộc cờ nào; từ đầu tiên là tên lệnh */
+  positional: string[];
+  /** Các cờ --ten; cờ không có giá trị đi kèm thì bằng true */
+  flags: Record<string, string | true>;
 }
-const cmd = positional[0] ?? 'help';
-const flag = (k: string): string | undefined => (typeof flags[k] === 'string' ? (flags[k] as string) : undefined);
-const need = (k: string): string => {
-  const v = flag(k);
-  if (!v) fail(`Thiếu tham số --${k}`);
-  return v!;
-};
 
+/**
+ * Ví dụ:  transfer --to bank-th --amount 500 --no-wait
+ *   → positional = ['transfer']
+ *     flags      = { to: 'bank-th', amount: '500', 'no-wait': true }
+ */
+function parseArguments(args: string[]): ParsedArguments {
+  const positional: string[] = [];
+  const flags: Record<string, string | true> = {};
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (!word.startsWith('--')) {
+      positional.push(word);
+      continue;
+    }
+    const name = word.slice(2);
+    const next = args[i + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      flags[name] = next;
+      i++; // từ kế tiếp là giá trị của cờ này, không xét lại nữa
+    } else {
+      flags[name] = true;
+    }
+  }
+  return { positional, flags };
+}
+
+// Hai từ đầu của process.argv là đường dẫn node và đường dẫn file này
+const { positional, flags } = parseArguments(process.argv.slice(2));
+const commandName = positional[0] ?? 'help';
+
+/** Giá trị của cờ --name; không có, hoặc có mà thiếu giá trị, thì trả về undefined */
+function flag(name: string): string | undefined {
+  const value = flags[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** Như flag(), nhưng thiếu thì báo lỗi và dừng */
+function need(name: string): string {
+  const value = flag(name);
+  if (!value) fail(`Thiếu tham số --${name}`);
+  return value;
+}
+
+/** Tham số không có cờ, đếm từ 1 (số 0 là tên lệnh): `tx abc` → needPositional(1, …) = 'abc' */
+function needPositional(index: number, errorMessage: string): string {
+  return positional[index] ?? fail(errorMessage);
+}
+
+// Thứ tự ưu tiên: cờ trên dòng lệnh → biến môi trường → mặc định
 const NODE = (flag('node') ?? process.env.NODE_URL ?? 'http://127.0.0.1:4001').replace(/\/$/, '');
 const TOKEN = flag('token') ?? process.env.API_TOKEN;
 const DIR = resolve(flag('dir') ?? process.env.TESTNET_DIR ?? 'testnet');
 
-function fail(msg: string): never {
-  console.error(`✖ ${msg}`);
+/** In lỗi rồi thoát với mã 1. Kiểu `never` cho TypeScript biết hàm này không quay lại. */
+function fail(message: string): never {
+  console.error(`✖ ${message}`);
   process.exit(1);
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((wake) => setTimeout(wake, ms));
+}
+
 /* ── Gọi API ────────────────────────────────────────────────────────────── */
-async function api<T = any>(path: string, init: RequestInit = {}, base = NODE): Promise<T> {
-  let res: Response;
+function requestHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (TOKEN) headers.authorization = `Bearer ${TOKEN}`;
+  return headers;
+}
+
+/** Gọi node và trả về JSON; node báo lỗi hoặc không kết nối được thì dừng chương trình */
+async function api<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  let response: Response;
   try {
-    res = await fetch(base + path, {
-      ...init,
-      headers: { 'content-type': 'application/json', ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}), ...(init.headers ?? {}) },
+    response = await fetch(NODE + path, {
+      ...options,
+      headers: requestHeaders(),
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    fail(`Không kết nối được node ${base}. Node đã chạy chưa? (npm run start:all)`);
+    fail(`Không kết nối được node ${NODE}. Node đã chạy chưa? (npm run start:all)`);
   }
-  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok && res.status !== 404) fail(body.error ?? `HTTP ${res.status}`);
+  // Node trả về thứ không phải JSON thì coi như object rỗng, dòng dưới sẽ báo lỗi theo mã HTTP
+  const body: any = await response.json().catch(() => ({}));
+  // 404 = "chưa tìm thấy", không phải sự cố → để nơi gọi tự xử lý
+  if (!response.ok && response.status !== 404) fail(body.error ?? `HTTP ${response.status}`);
   return body;
 }
 
 /** Gửi giao dịch nhưng KHÔNG thoát khi bị từ chối (dùng trong kịch bản minh hoạ lỗi) */
-async function tryPost(path: string, body: unknown): Promise<{ ok?: boolean; error?: string }> {
-  const res = await fetch(NODE + path, {
+async function tryPost(path: string, content: unknown): Promise<{ ok?: boolean; error?: string }> {
+  const response = await fetch(NODE + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}) },
-    body: JSON.stringify(body),
+    headers: requestHeaders(),
+    body: JSON.stringify(content),
   });
-  return (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  const body: any = await response.json().catch(() => ({}));
+  return body;
 }
 
+/* ── Tra thành viên và đồng tiền ────────────────────────────────────────── */
+// Nhớ lại kết quả: in một bảng phải tra tên và số chữ số lẻ rất nhiều lần
 let membersCache: Member[] | undefined;
 let currenciesCache: Currency[] | undefined;
-async function members(): Promise<Member[]> {
-  return (membersCache ??= (await api<{ members: Member[] }>('/members')).members);
+
+async function getMembers(): Promise<Member[]> {
+  if (!membersCache) membersCache = (await api<{ members: Member[] }>('/members')).members;
+  return membersCache;
 }
-async function currencies(): Promise<Currency[]> {
-  return (currenciesCache ??= (await api<{ currencies: Currency[] }>('/currencies')).currencies);
+
+async function getCurrencies(): Promise<Currency[]> {
+  if (!currenciesCache) currenciesCache = (await api<{ currencies: Currency[] }>('/currencies')).currencies;
+  return currenciesCache;
 }
-async function currency(code: string): Promise<Currency> {
-  const c = (await currencies()).find((x) => x.code === code.toUpperCase());
-  if (!c) fail(`Đồng tiền ${code} chưa có trên mạng`);
-  return c!;
+
+type MemberWithBalances = Member & { balances: Record<string, string> };
+
+/** Luôn hỏi lại node, vì số dư thay đổi sau mỗi giao dịch */
+async function fetchMembersWithBalances(): Promise<MemberWithBalances[]> {
+  const response = await api<{ members: MemberWithBalances[] }>('/members');
+  return response.members;
 }
+
+async function getCurrency(code: string): Promise<Currency> {
+  const currencies = await getCurrencies();
+  const found = currencies.find((currency) => currency.code === code.toUpperCase());
+  if (!found) fail(`Đồng tiền ${code} chưa có trên mạng`);
+  return found;
+}
+
 /** Mã thành viên (bank-th) hoặc địa chỉ 0x… → địa chỉ */
 async function addressOf(idOrAddress: string): Promise<string> {
   if (/^0x[0-9a-f]{40}$/.test(idOrAddress)) return idOrAddress;
-  const m = (await members()).find((x) => x.id === idOrAddress);
-  if (!m) fail(`Không có thành viên "${idOrAddress}". Xem: npm run cli -- members`);
-  return m!.address;
+  const members = await getMembers();
+  const found = members.find((member) => member.id === idOrAddress);
+  if (!found) fail(`Không có thành viên "${idOrAddress}". Xem: npm run cli -- members`);
+  return found.address;
 }
+
+/** Địa chỉ 0x… → mã thành viên cho dễ đọc; không phải thành viên (vd. validator) thì rút gọn địa chỉ */
 async function labelOf(address: string): Promise<string> {
-  return (await members()).find((m) => m.address === address)?.id ?? `${address.slice(0, 10)}…`;
+  const members = await getMembers();
+  const found = members.find((member) => member.address === address);
+  return found?.id ?? `${address.slice(0, 10)}…`;
 }
-async function fmt(amount: string, code: string): Promise<string> {
-  const c = (await currencies()).find((x) => x.code === code);
-  return `${formatUnits(amount, c?.decimals ?? 0)} ${code}`;
+
+/** Sổ cái lưu theo đơn vị nhỏ nhất; ở đây đổi sang dạng người đọc, kèm mã tiền */
+async function formatAmount(amount: string, code: string): Promise<string> {
+  const currencies = await getCurrencies();
+  const found = currencies.find((currency) => currency.code === code);
+  return `${formatUnits(amount, found?.decimals ?? 0)} ${code}`;
+}
+
+/** Số dư nhiều đồng tiền của một thành viên → mỗi đồng tiền một chuỗi */
+function formatBalances(balances: Record<string, string>): Promise<string[]> {
+  return Promise.all(Object.entries(balances).map(([code, amount]) => formatAmount(amount, code)));
 }
 
 /* ── Khoá và mật khẩu ───────────────────────────────────────────────────── */
+// Ở chế độ raw, hai phím này đến dưới dạng ký tự điều khiển
+const KEY_CTRL_C = '\u0003';
+const KEY_BACKSPACE = '\u007f';
+
+/** Hỏi mật khẩu mà không hiện ra màn hình: bật chế độ raw để terminal không tự in, tự đọc từng phím */
 async function promptHidden(question: string): Promise<string> {
   const stdin = process.stdin;
   if (!stdin.isTTY) fail('Cần mật khẩu ví: thêm --password hoặc đặt biến WALLET_PASSWORD');
@@ -119,18 +206,20 @@ async function promptHidden(question: string): Promise<string> {
   stdin.resume();
   stdin.setEncoding('utf8');
   return new Promise((done) => {
-    let pw = '';
+    let password = '';
     const onData = (chunk: string) => {
-      for (const c of chunk) {
-        if (c === '\r' || c === '\n') {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n') {
           stdin.setRawMode(false);
           stdin.pause();
           stdin.off('data', onData);
           process.stdout.write('\n');
-          return done(pw);
+          return done(password);
         }
-        if (c === '\u0003') process.exit(130);
-        pw = c === '\u007f' ? pw.slice(0, -1) : pw + c;
+        // Chế độ raw làm Ctrl+C mất tác dụng nên phải tự thoát
+        if (char === KEY_CTRL_C) process.exit(130);
+        if (char === KEY_BACKSPACE) password = password.slice(0, -1);
+        else password += char;
       }
     };
     stdin.on('data', onData);
@@ -138,60 +227,190 @@ async function promptHidden(question: string): Promise<string> {
 }
 
 /** --from bank-vn → testnet/wallets/bank-vn.json · --from node-vn → testnet/nodes/vn/node-key.json · --key <file> */
-async function signerKey(): Promise<KeyPair> {
+function signerKeyPath(): string {
   const from = flag('from');
-  let file = flag('key');
-  if (!file && from) file = from.startsWith('node-') ? join(DIR, 'nodes', from.slice(5), 'node-key.json') : join(DIR, 'wallets', `${from}.json`);
-  if (!file) fail('Cần --from <mã ví> (vd. bank-vn, cb-vn, node-vn) hoặc --key <file khoá>');
-  if (!existsSync(file!)) fail(`Không thấy file khoá ${file}`);
-  const kf = readKeyFile(file!);
-  if (kf.kind === 'plain') return loadKeyPair(file!);
-  const password = flag('password') ?? process.env.WALLET_PASSWORD ?? (await promptHidden(`Mật khẩu ví ${kf.label ?? file}: `));
-  try {
-    return loadKeyPair(file!, password);
-  } catch (e) {
-    fail((e as Error).message);
+  let path = flag('key');
+  if (!path && from) {
+    if (from.startsWith('node-')) {
+      const nodeId = from.slice('node-'.length);
+      path = join(DIR, 'nodes', nodeId, 'node-key.json');
+    } else {
+      path = join(DIR, 'wallets', `${from}.json`);
+    }
   }
+  if (!path) fail('Cần --from <mã ví> (vd. bank-vn, cb-vn, node-vn) hoặc --key <file khoá>');
+  if (!existsSync(path)) fail(`Không thấy file khoá ${path}`);
+  return path;
+}
+
+/** Đọc khoá của người ký. File khoá node không mã hoá; ví tổ chức phải có mật khẩu mới mở được. */
+async function signerKey(): Promise<KeyPair> {
+  const path = signerKeyPath();
+  const keyFile = readKeyFile(path);
+  if (keyFile.kind === 'plain') return loadKeyPair(path);
+
+  let password = flag('password') ?? process.env.WALLET_PASSWORD;
+  if (password === undefined) password = await promptHidden(`Mật khẩu ví ${keyFile.label ?? path}: `);
+  try {
+    return loadKeyPair(path, password);
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
+/** Cho testnet và scenario: mạng thử thì dùng sẵn mật khẩu mẫu, khỏi phải gõ */
+function demoPassword(): string {
+  return flag('password') ?? process.env.WALLET_PASSWORD ?? 'demo-password';
 }
 
 /* ── Ký, gửi và chờ kết quả ─────────────────────────────────────────────── */
-async function send<K extends TxType>(type: K, payload: TxPayloadMap[K], key?: KeyPair): Promise<Transaction> {
-  const k = key ?? (await signerKey());
+/**
+ * Mọi lệnh giao dịch đều đi qua hàm này.
+ * Không truyền `signer` thì lấy khoá theo --from / --key.
+ * `K` là loại giao dịch: nhờ nó TypeScript báo lỗi nếu payload không khớp với type.
+ */
+async function send<K extends TxType>(type: K, payload: TxPayloadMap[K], signer?: KeyPair): Promise<Transaction> {
+  // ① Lấy khoá — khoá bí mật chỉ nằm trong bộ nhớ máy này
+  const key = signer ?? (await signerKey());
+
+  // ② Hỏi node chainId (chống đem giao dịch sang mạng khác) và nonce (chống gửi lại)
   const status = await api<{ chainId: string }>('/status');
-  const acc = await api<{ nextNonce: number }>(`/accounts/${k.address}`);
-  const tx = createTransaction({ chainId: status.chainId, type, nonce: acc.nextNonce, payload }, k);
-  const res = await api<{ ok: boolean; error?: string }>('/tx', { method: 'POST', body: JSON.stringify(tx) });
-  if (!res.ok) fail(`Node từ chối: ${res.error}`);
+  const account = await api<{ nextNonce: number }>(`/accounts/${key.address}`);
+
+  // ③ Tạo và ký tại máy
+  const tx = createTransaction({ chainId: status.chainId, type, nonce: account.nextNonce, payload }, key);
+
+  // ④ Gửi đi — trong tx chỉ có nội dung, chữ ký và khoá CÔNG KHAI
+  const result = await api<{ ok: boolean; error?: string }>('/tx', { method: 'POST', body: JSON.stringify(tx) });
+  if (!result.ok) fail(`Node từ chối: ${result.error}`);
   console.log(`→ Đã ký và gửi ${type} ${tx.hash.slice(0, 16)}… (nonce ${tx.nonce})`);
-  if (flags['no-wait']) return tx;
-  const start = Date.now();
-  while (Date.now() - start < 30_000) {
-    await new Promise((r) => setTimeout(r, 400));
-    const s = await api<{ status: string; height?: number; reason?: string }>(`/txs/${tx.hash}`);
-    if (s.status === 'committed') {
-      console.log(`✔ Đã chốt trong block #${s.height} (${((Date.now() - start) / 1000).toFixed(1)} giây sau khi gửi)`);
-      return tx;
-    }
-    if (s.status === 'rejected') fail(`Bị loại: ${s.reason}`);
-  }
-  console.log('… chưa thấy chốt sau 30 giây (mạng có đủ 3/4 node không?)');
+
+  // ⑤ Chờ chốt — node nhận mới chỉ là vào hàng chờ, nằm trong block rồi mới có hiệu lực
+  if (!flags['no-wait']) await waitForCommit(tx);
   return tx;
 }
 
-function parseLeg(s: string): Promise<{ currency: string; amount: string }> {
-  const [amount, code] = s.split(':');
-  if (!amount || !code) fail(`Vế hoán đổi phải có dạng <số tiền>:<mã tiền>, vd 100000000:VND`);
-  return currency(code).then((c) => ({ currency: c.code, amount: parseUnits(amount, c.decimals) }));
+/** Hỏi node mỗi 0,4 giây cho tới khi giao dịch được chốt, bị loại, hoặc quá 30 giây */
+async function waitForCommit(tx: Transaction): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < 30_000) {
+    await sleep(400);
+    const result = await api<{ status: string; height?: number; reason?: string }>(`/txs/${tx.hash}`);
+    if (result.status === 'committed') {
+      const seconds = ((Date.now() - start) / 1000).toFixed(1);
+      console.log(`✔ Đã chốt trong block #${result.height} (${seconds} giây sau khi gửi)`);
+      return;
+    }
+    if (result.status === 'rejected') fail(`Bị loại: ${result.reason}`);
+  }
+  console.log('… chưa thấy chốt sau 30 giây (mạng có đủ 3/4 node không?)');
 }
 
-function parseDuration(s: string): number {
-  const m = /^(\d+)(s|m|h|d)?$/.exec(s);
-  if (!m) fail(`Thời hạn không hợp lệ: ${s} (vd 30s, 10m, 2h)`);
-  return Number(m![1]) * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[(m![2] ?? 's') as 's'];
+/* ── Đọc các giá trị có định dạng riêng ─────────────────────────────────── */
+/** Một vế hoán đổi: "130000:THB" → { currency: 'THB', amount: '13000000' } (THB có 2 chữ số lẻ) */
+async function parseLeg(text: string): Promise<Leg> {
+  const [amount, code] = text.split(':');
+  if (!amount || !code) fail(`Vế hoán đổi phải có dạng <số tiền>:<mã tiền>, vd 100000000:VND`);
+  const currency = await getCurrency(code);
+  return { currency: currency.code, amount: parseUnits(amount, currency.decimals) };
+}
+
+/** Thời hạn → mili giây: "30s" → 30000, "10m" → 600000; không ghi đơn vị thì hiểu là giây */
+function parseDuration(text: string): number {
+  const match = /^(\d+)(s|m|h|d)?$/.exec(text);
+  if (!match) fail(`Thời hạn không hợp lệ: ${text} (vd 30s, 10m, 2h)`);
+  const count = Number(match[1]);
+  const unit = match[2] ?? 's';
+  const msPerUnit: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+  return count * msPerUnit[unit];
+}
+
+/* ── Trình bày kết quả ──────────────────────────────────────────────────── */
+function printJson(value: unknown): void {
+  console.log(JSON.stringify(value, null, 2));
+}
+
+interface NodeRow {
+  id: string;
+  online: boolean;
+  /** null khi không liên lạc được với node đó */
+  height: number | null;
+  latestHash: string | null;
+}
+
+// Hai nhãn dài bằng nhau để các cột phía sau thẳng hàng
+function onlineLabel(node: NodeRow): string {
+  return node.online ? '● online ' : '○ offline';
+}
+
+function formatVotes(votes: { validator: string; blockHash: string }[]): string {
+  return votes.map((vote) => `${vote.validator}→${vote.blockHash}`).join('  ') || '-';
+}
+
+/** Nội dung một lần vẽ màn hình của lệnh watch */
+function buildWatchScreen(network: any, consensus: any, recent: any): string {
+  const now = new Date().toLocaleTimeString();
+  const lines = [`Theo dõi mạng qua ${NODE} — ${now}   (Ctrl+C để thoát)`, ''];
+
+  lines.push('NODE      TRẠNG THÁI  CHIỀU CAO  HASH MỚI NHẤT');
+  for (const node of network.nodes) {
+    const id = node.id.padEnd(9);
+    const nodeHeight = String(node.height ?? '-').padEnd(9);
+    const hash = node.latestHash?.slice(0, 16) ?? '';
+    lines.push(`${id} ${onlineLabel(node)}   ${nodeHeight}  ${hash}`);
+  }
+
+  const { height, round, step, leader, quorum, validatorCount } = consensus;
+  const votesNeeded = `cần ${quorum}/${validatorCount} phiếu`;
+  lines.push('', `ĐỒNG THUẬN  block #${height} · vòng ${round} · bước ${step} · leader ${leader} · ${votesNeeded}`);
+  lines.push(`  prevote:   ${formatVotes(consensus.prevotes)}`);
+  lines.push(`  precommit: ${formatVotes(consensus.precommits)}`);
+
+  lines.push('', 'BLOCK GẦN ĐÂY');
+  for (const block of recent.blocks) {
+    const blockHeight = String(block.height).padEnd(5);
+    const hash = block.hash.slice(0, 16);
+    const txCount = String(block.txCount).padStart(3);
+    const proposer = block.proposer.padEnd(8);
+    lines.push(`  #${blockHeight} ${hash}  ${txCount} gd  leader ${proposer} vòng ${block.round}  ${block.commitVotes} phiếu`);
+  }
+
+  lines.push('', 'NHẬT KÝ');
+  for (const entry of consensus.history.slice(-8)) lines.push(`  ${entry.event.padEnd(16)} ${entry.message}`);
+  return lines.join('\n');
+}
+
+/** Một câu mô tả giao dịch cho lệnh history; mỗi loại có thông tin đáng xem khác nhau */
+async function describeTransaction(tx: Transaction): Promise<string> {
+  if (tx.type === 'transfer') {
+    const sender = await labelOf(tx.from);
+    const receiver = await labelOf(tx.payload.to);
+    const amount = await formatAmount(tx.payload.amount, tx.payload.currency);
+    return `${sender} → ${receiver}  ${amount}  [${tx.payload.paymentId}]`;
+  }
+  if (tx.type === 'mint') {
+    const amount = await formatAmount(tx.payload.amount, tx.payload.currency);
+    const receiver = await labelOf(tx.payload.to);
+    return `phát hành ${amount} cho ${receiver}`;
+  }
+  if (tx.type === 'burn') {
+    const amount = await formatAmount(tx.payload.amount, tx.payload.currency);
+    return `thu hồi ${amount}`;
+  }
+  if (tx.type === 'swap_offer') {
+    const { give, receive } = tx.payload;
+    const giveAmount = await formatAmount(give.amount, give.currency);
+    const receiveAmount = await formatAmount(receive.amount, receive.currency);
+    const counterparty = await labelOf(tx.payload.counterparty);
+    return `chào đổi ${giveAmount} ⇄ ${receiveAmount} với ${counterparty}`;
+  }
+  // Các loại còn lại không mang số tiền nên chỉ cần biết ai gửi
+  const sender = await labelOf(tx.from);
+  return `${tx.type} bởi ${sender}`;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   CÁC LỆNH
+   CÁC LỆNH — tên lệnh người dùng gõ = tên hàm trong bảng này
    ═══════════════════════════════════════════════════════════════════════════ */
 const commands: Record<string, () => Promise<void>> = {
   async help() {
@@ -232,150 +451,204 @@ TUỲ CHỌN CHUNG
 `);
   },
 
+  /* ── Dựng mạng ────────────────────────────────────────────────────────── */
   async testnet() {
-    const password = flag('password') ?? process.env.WALLET_PASSWORD ?? 'demo-password';
-    const r = generateTestnet({ dir: DIR, password, force: !!flags.force, enableDemo: !flags['no-demo'] });
-    console.log(`✔ Đã tạo mạng ${r.chainId} trong ${r.dir}\n`);
-    for (const n of r.nodes) console.log(`  node ${n.id.padEnd(8)} ${n.role.padEnd(10)} http://127.0.0.1:${n.port}`);
+    const network = generateTestnet({
+      dir: DIR,
+      password: demoPassword(),
+      force: !!flags.force,
+      enableDemo: !flags['no-demo'],
+    });
+    console.log(`✔ Đã tạo mạng ${network.chainId} trong ${network.dir}\n`);
+    for (const node of network.nodes) {
+      console.log(`  node ${node.id.padEnd(8)} ${node.role.padEnd(10)} http://127.0.0.1:${node.port}`);
+    }
     console.log('\n  Ví tổ chức (mã hoá bằng mật khẩu):');
-    for (const w of r.wallets) console.log(`  ${w.id.padEnd(8)} ${w.address}`);
-    if (!flag('password') && !process.env.WALLET_PASSWORD)
+    for (const wallet of network.wallets) console.log(`  ${wallet.id.padEnd(8)} ${wallet.address}`);
+    if (!flag('password') && !process.env.WALLET_PASSWORD) {
       console.log(`\n  ⚠ Mật khẩu ví mặc định là "demo-password" — chỉ dùng để thử. Mạng thật: --password <mật khẩu mạnh>`);
+    }
     console.log(`\n  Bước tiếp:  npm run start:all     rồi mở http://127.0.0.1:4001/ui/`);
   },
 
   async keygen() {
-    const out = need('out');
-    if (existsSync(out)) fail(`${out} đã tồn tại`);
-    const kp = generateKeyPair();
-    if (flags.encrypt) saveKeyFile(out, encryptKey(kp, need('password'), flag('label')));
-    else saveKeyFile(out, plainKeyFile(kp, flag('label')));
-    console.log(`✔ Đã tạo ${out}\n  địa chỉ:        ${kp.address}\n  khoá công khai: ${kp.publicKey}`);
+    const outputPath = need('out');
+    // Không ghi đè: mất file khoá cũ là mất luôn quyền dùng tài khoản đó
+    if (existsSync(outputPath)) fail(`${outputPath} đã tồn tại`);
+    const keyPair = generateKeyPair();
+    if (flags.encrypt) saveKeyFile(outputPath, encryptKey(keyPair, need('password'), flag('label')));
+    else saveKeyFile(outputPath, plainKeyFile(keyPair, flag('label')));
+    console.log(`✔ Đã tạo ${outputPath}`);
+    console.log(`  địa chỉ:        ${keyPair.address}`);
+    console.log(`  khoá công khai: ${keyPair.publicKey}`);
   },
 
+  /* ── Tra cứu mạng ─────────────────────────────────────────────────────── */
   async status() {
-    const s = await api('/status');
-    console.log(JSON.stringify(s, null, 2));
+    printJson(await api('/status'));
   },
 
   async network() {
-    const n = await api<{ nodes: { id: string; online: boolean; height: number | null; latestHash: string | null }[] }>('/network');
-    for (const x of n.nodes) console.log(`  ${x.id.padEnd(8)} ${x.online ? '● online ' : '○ offline'}  chiều cao ${x.height ?? '-'}  ${x.latestHash?.slice(0, 16) ?? ''}`);
+    const network = await api<{ nodes: NodeRow[] }>('/network');
+    for (const node of network.nodes) {
+      const id = node.id.padEnd(8);
+      const height = node.height ?? '-';
+      const hash = node.latestHash?.slice(0, 16) ?? '';
+      console.log(`  ${id} ${onlineLabel(node)}  chiều cao ${height}  ${hash}`);
+    }
   },
 
   async watch() {
     for (;;) {
-      const [n, c, b] = await Promise.all([api('/network'), api('/consensus'), api('/blocks?limit=6')]);
-      const lines = [`Theo dõi mạng qua ${NODE} — ${new Date().toLocaleTimeString()}   (Ctrl+C để thoát)`, ''];
-      lines.push('NODE      TRẠNG THÁI  CHIỀU CAO  HASH MỚI NHẤT');
-      for (const x of n.nodes) lines.push(`${x.id.padEnd(9)} ${x.online ? '● online ' : '○ offline'}   ${String(x.height ?? '-').padEnd(9)}  ${x.latestHash?.slice(0, 16) ?? ''}`);
-      lines.push('', `ĐỒNG THUẬN  block #${c.height} · vòng ${c.round} · bước ${c.step} · leader ${c.leader} · cần ${c.quorum}/${c.validatorCount} phiếu`);
-      lines.push(`  prevote:   ${c.prevotes.map((v: any) => `${v.validator}→${v.blockHash}`).join('  ') || '-'}`);
-      lines.push(`  precommit: ${c.precommits.map((v: any) => `${v.validator}→${v.blockHash}`).join('  ') || '-'}`);
-      lines.push('', 'BLOCK GẦN ĐÂY');
-      for (const x of b.blocks) lines.push(`  #${String(x.height).padEnd(5)} ${x.hash.slice(0, 16)}  ${String(x.txCount).padStart(3)} gd  leader ${x.proposer.padEnd(8)} vòng ${x.round}  ${x.commitVotes} phiếu`);
-      lines.push('', 'NHẬT KÝ');
-      for (const e of c.history.slice(-8)) lines.push(`  ${e.event.padEnd(16)} ${e.message}`);
+      const [network, consensus, recent] = await Promise.all([
+        api('/network'),
+        api('/consensus'),
+        api('/blocks?limit=6'),
+      ]);
+      // Dựng xong cả màn hình rồi mới xoá, để không bị nháy
+      const screen = buildWatchScreen(network, consensus, recent);
       console.clear();
-      console.log(lines.join('\n'));
-      await new Promise((r) => setTimeout(r, 1000));
+      console.log(screen);
+      await sleep(1000);
     }
   },
 
   async consensus() {
-    const c = await api('/consensus');
-    console.log(`Block #${c.height} vòng ${c.round} — bước ${c.step}, leader ${c.leader}, cần ${c.quorum}/${c.validatorCount} phiếu, khoá vòng ${c.lockedRound}\n`);
-    for (const e of c.history) console.log(`  [#${e.height}/v${e.round}] ${e.event.padEnd(16)} ${e.message}`);
+    const state = await api('/consensus');
+    const position = `Block #${state.height} vòng ${state.round} — bước ${state.step}`;
+    const votesNeeded = `cần ${state.quorum}/${state.validatorCount} phiếu`;
+    console.log(`${position}, leader ${state.leader}, ${votesNeeded}, khoá vòng ${state.lockedRound}\n`);
+    for (const entry of state.history) {
+      console.log(`  [#${entry.height}/v${entry.round}] ${entry.event.padEnd(16)} ${entry.message}`);
+    }
   },
 
   async verify() {
-    const r = await api<{ valid: boolean; error?: string; checkedBlocks: number }>('/verify');
-    if (r.valid) console.log(`✔ Chuỗi HỢP LỆ — đã phát lại và kiểm tra ${r.checkedBlocks} block từ genesis`);
-    else console.log(`✖ PHÁT HIỆN DỮ LIỆU BỊ SỬA: ${r.error}`);
+    const result = await api<{ valid: boolean; error?: string; checkedBlocks: number }>('/verify');
+    if (result.valid) {
+      console.log(`✔ Chuỗi HỢP LỆ — đã phát lại và kiểm tra ${result.checkedBlocks} block từ genesis`);
+    } else {
+      console.log(`✖ PHÁT HIỆN DỮ LIỆU BỊ SỬA: ${result.error}`);
+    }
   },
 
+  /* ── Tra cứu sổ cái ───────────────────────────────────────────────────── */
   async members() {
-    for (const m of await members()) console.log(`  ${m.id.padEnd(9)} ${m.role.padEnd(13)} ${m.country}  ${m.address}  ${m.frozen ? '❄ ĐÓNG BĂNG ' : ''}${m.name}`);
+    for (const member of await getMembers()) {
+      const id = member.id.padEnd(9);
+      const role = member.role.padEnd(13);
+      const frozenMark = member.frozen ? '❄ ĐÓNG BĂNG ' : '';
+      console.log(`  ${id} ${role} ${member.country}  ${member.address}  ${frozenMark}${member.name}`);
+    }
   },
 
   async balances() {
-    const list = (await api<{ members: (Member & { balances: Record<string, string> })[] }>('/members')).members;
-    for (const m of list) {
-      const parts = await Promise.all(Object.entries(m.balances).map(([c, a]) => fmt(a, c)));
-      console.log(`  ${m.id.padEnd(9)} ${parts.join('  ·  ') || '—'}`);
+    for (const member of await fetchMembersWithBalances()) {
+      const amounts = await formatBalances(member.balances);
+      console.log(`  ${member.id.padEnd(9)} ${amounts.join('  ·  ') || '—'}`);
     }
   },
 
   async currencies() {
-    for (const c of (await api<{ currencies: (Currency & { escrowed: string })[] }>('/currencies')).currencies)
-      console.log(`  ${c.code.padEnd(5)} phát hành bởi ${(await labelOf(c.issuer)).padEnd(7)} tổng cung ${await fmt(c.totalSupply, c.code)}  (đang khoá trong lệnh chào: ${await fmt(c.escrowed, c.code)})`);
-  },
-
-  async offers() {
-    const list = (await api('/offers')).offers;
-    if (!list.length) console.log('  (không có lệnh chào nào đang mở)');
-    for (const o of list)
-      console.log(`  ${o.id.slice(0, 16)}…  ${await labelOf(o.maker)} trả ${await fmt(o.give.amount, o.give.currency)} ⇄ nhận ${await fmt(o.receive.amount, o.receive.currency)} từ ${await labelOf(o.counterparty)}  (hết hạn ${new Date(o.expiresAt).toLocaleString()})\n    mã đầy đủ: ${o.id}`);
-  },
-
-  async proposals() {
-    const r = await api('/proposals');
-    if (!r.proposals.length) console.log('  (không có đề xuất quản trị nào đang chờ)');
-    for (const p of r.proposals) console.log(`  ${p.id}\n    ${JSON.stringify(p.action)}\n    đã đồng ý: ${p.approvals.join(', ')} (${p.approvals.length}/${r.quorum})`);
-  },
-
-  async blocks() {
-    const r = await api(`/blocks?limit=${flag('limit') ?? 10}`);
-    for (const b of r.blocks)
-      console.log(`  #${String(b.height).padEnd(5)} ${b.hash.slice(0, 20)}…  ${String(b.txCount).padStart(3)} giao dịch  leader ${b.proposer.padEnd(8)} vòng ${b.round}  ${b.commitVotes} phiếu precommit  ${new Date(b.timestamp).toLocaleTimeString()}`);
-  },
-
-  async block() {
-    const b = await api(`/blocks/${positional[1] ?? 'latest'}`);
-    if (b.error) fail(b.error);
-    console.log(JSON.stringify(b, null, 2));
-  },
-
-  async tx() {
-    const r = await api(`/txs/${positional[1] ?? fail('Cần hash giao dịch')}`);
-    console.log(JSON.stringify(r, null, 2));
-  },
-
-  async payment() {
-    const from = await addressOf(positional[1] ?? fail('Cần mã người gửi'));
-    const r = await api(`/payments/${from}/${encodeURIComponent(positional[2] ?? fail('Cần paymentId'))}`);
-    console.log(JSON.stringify(r, null, 2));
-  },
-
-  async history() {
-    const address = await addressOf(positional[1] ?? fail('Cần mã thành viên hoặc địa chỉ'));
-    const r = await api(`/txs?address=${address}&limit=${flag('limit') ?? 30}`);
-    for (const f of r.txs) {
-      const t = f.tx as Transaction;
-      let what = '';
-      if (t.type === 'transfer') what = `${await labelOf(t.from)} → ${await labelOf(t.payload.to)}  ${await fmt(t.payload.amount, t.payload.currency)}  [${t.payload.paymentId}]`;
-      else if (t.type === 'mint') what = `phát hành ${await fmt(t.payload.amount, t.payload.currency)} cho ${await labelOf(t.payload.to)}`;
-      else if (t.type === 'burn') what = `thu hồi ${await fmt(t.payload.amount, t.payload.currency)}`;
-      else if (t.type === 'swap_offer') what = `chào đổi ${await fmt(t.payload.give.amount, t.payload.give.currency)} ⇄ ${await fmt(t.payload.receive.amount, t.payload.receive.currency)} với ${await labelOf(t.payload.counterparty)}`;
-      else what = `${t.type} bởi ${await labelOf(t.from)}`;
-      console.log(`  #${String(f.height).padEnd(5)} ${t.type.padEnd(12)} ${what}`);
+    // Hỏi thẳng node, không dùng bản đã nhớ: tổng cung và số tiền đang khoá luôn thay đổi
+    const response = await api<{ currencies: (Currency & { escrowed: string })[] }>('/currencies');
+    for (const currency of response.currencies) {
+      const code = currency.code.padEnd(5);
+      const issuer = (await labelOf(currency.issuer)).padEnd(7);
+      const supply = await formatAmount(currency.totalSupply, currency.code);
+      const escrowed = await formatAmount(currency.escrowed, currency.code);
+      console.log(`  ${code} phát hành bởi ${issuer} tổng cung ${supply}  (đang khoá trong lệnh chào: ${escrowed})`);
     }
   },
 
+  async offers() {
+    const offers = (await api('/offers')).offers;
+    if (!offers.length) console.log('  (không có lệnh chào nào đang mở)');
+    for (const offer of offers) {
+      const shortId = `${offer.id.slice(0, 16)}…`;
+      const maker = await labelOf(offer.maker);
+      const give = await formatAmount(offer.give.amount, offer.give.currency);
+      const receive = await formatAmount(offer.receive.amount, offer.receive.currency);
+      const counterparty = await labelOf(offer.counterparty);
+      const expiry = new Date(offer.expiresAt).toLocaleString();
+      console.log(`  ${shortId}  ${maker} trả ${give} ⇄ nhận ${receive} từ ${counterparty}  (hết hạn ${expiry})`);
+      console.log(`    mã đầy đủ: ${offer.id}`);
+    }
+  },
+
+  async proposals() {
+    const response = await api('/proposals');
+    if (!response.proposals.length) console.log('  (không có đề xuất quản trị nào đang chờ)');
+    for (const proposal of response.proposals) {
+      const approvals = proposal.approvals;
+      console.log(`  ${proposal.id}`);
+      console.log(`    ${JSON.stringify(proposal.action)}`);
+      console.log(`    đã đồng ý: ${approvals.join(', ')} (${approvals.length}/${response.quorum})`);
+    }
+  },
+
+  /* ── Tra cứu block và giao dịch ───────────────────────────────────────── */
+  async blocks() {
+    const response = await api(`/blocks?limit=${flag('limit') ?? 10}`);
+    for (const block of response.blocks) {
+      const height = String(block.height).padEnd(5);
+      const hash = `${block.hash.slice(0, 20)}…`;
+      const txCount = String(block.txCount).padStart(3);
+      const leader = `leader ${block.proposer.padEnd(8)} vòng ${block.round}`;
+      const time = new Date(block.timestamp).toLocaleTimeString();
+      console.log(`  #${height} ${hash}  ${txCount} giao dịch  ${leader}  ${block.commitVotes} phiếu precommit  ${time}`);
+    }
+  },
+
+  async block() {
+    const block = await api(`/blocks/${positional[1] ?? 'latest'}`);
+    if (block.error) fail(block.error);
+    printJson(block);
+  },
+
+  async tx() {
+    const hash = needPositional(1, 'Cần hash giao dịch');
+    printJson(await api(`/txs/${hash}`));
+  },
+
+  async payment() {
+    const sender = await addressOf(needPositional(1, 'Cần mã người gửi'));
+    const paymentId = needPositional(2, 'Cần paymentId');
+    printJson(await api(`/payments/${sender}/${encodeURIComponent(paymentId)}`));
+  },
+
+  async history() {
+    const address = await addressOf(needPositional(1, 'Cần mã thành viên hoặc địa chỉ'));
+    const response = await api(`/txs?address=${address}&limit=${flag('limit') ?? 30}`);
+    for (const entry of response.txs) {
+      const tx: Transaction = entry.tx;
+      const description = await describeTransaction(tx);
+      console.log(`  #${String(entry.height).padEnd(5)} ${tx.type.padEnd(12)} ${description}`);
+    }
+  },
+
+  /* ── Giao dịch ────────────────────────────────────────────────────────── */
   async mint() {
-    const c = await currency(flag('currency') ?? (await defaultCurrencyOfIssuer()));
-    await send('mint', { to: await addressOf(need('to')), currency: c.code, amount: parseUnits(need('amount'), c.decimals), reference: flag('ref') ?? '' });
+    // Phải biết đồng tiền trước thì mới đổi được --amount sang đơn vị nhỏ nhất
+    const currency = await getCurrency(flag('currency') ?? (await defaultCurrencyOfIssuer()));
+    const to = await addressOf(need('to'));
+    const amount = parseUnits(need('amount'), currency.decimals);
+    await send('mint', { to, currency: currency.code, amount, reference: flag('ref') ?? '' });
   },
 
   async burn() {
-    const c = await currency(flag('currency') ?? (await defaultCurrencyOfIssuer()));
-    await send('burn', { currency: c.code, amount: parseUnits(need('amount'), c.decimals), reference: flag('ref') ?? '' });
+    const currency = await getCurrency(flag('currency') ?? (await defaultCurrencyOfIssuer()));
+    const amount = parseUnits(need('amount'), currency.decimals);
+    await send('burn', { currency: currency.code, amount, reference: flag('ref') ?? '' });
   },
 
   async transfer() {
-    const c = await currency(need('currency'));
+    const currency = await getCurrency(need('currency'));
+    // Không tự đặt mã lệnh thì sinh mã theo thời gian, để hai lần chuyển không trùng mã
     const paymentId = flag('payment-id') ?? `PAY-${Date.now().toString(36).toUpperCase()}`;
-    await send('transfer', { to: await addressOf(need('to')), currency: c.code, amount: parseUnits(need('amount'), c.decimals), paymentId, reference: flag('ref') ?? '' });
+    const to = await addressOf(need('to'));
+    const amount = parseUnits(need('amount'), currency.decimals);
+    await send('transfer', { to, currency: currency.code, amount, paymentId, reference: flag('ref') ?? '' });
     console.log(`  paymentId: ${paymentId}`);
   },
 
@@ -386,7 +659,8 @@ TUỲ CHỌN CHUNG
       receive: await parseLeg(need('receive')),
       expiresAt: Date.now() + parseDuration(flag('expires') ?? '10m'),
     });
-    console.log(`  Mã lệnh chào: ${tx.hash}\n  Đối tác chấp nhận bằng: npm run cli -- swap-accept --from ${need('to')} --offer ${tx.hash}`);
+    console.log(`  Mã lệnh chào: ${tx.hash}`);
+    console.log(`  Đối tác chấp nhận bằng: npm run cli -- swap-accept --from ${need('to')} --offer ${tx.hash}`);
   },
 
   async 'swap-accept'() {
@@ -398,18 +672,22 @@ TUỲ CHỌN CHUNG
   },
 
   async 'gov-propose'() {
-    const tx = await send('gov_propose', { action: await buildGovAction(need('action')) });
-    console.log(`  Mã đề xuất: ${tx.hash}\n  Validator khác đồng ý bằng: npm run cli -- gov-approve --from node-<id> --proposal ${tx.hash}`);
+    const action = await buildGovAction(need('action'));
+    const tx = await send('gov_propose', { action });
+    console.log(`  Mã đề xuất: ${tx.hash}`);
+    console.log(`  Validator khác đồng ý bằng: npm run cli -- gov-approve --from node-<id> --proposal ${tx.hash}`);
   },
 
   async 'gov-approve'() {
     await send('gov_approve', { proposalId: need('proposal') });
   },
 
+  /* ── Demo ─────────────────────────────────────────────────────────────── */
   async tamper() {
-    const r = await api(`/demo/tamper/${positional[1] ?? fail('Cần số block')}`, { method: 'POST' });
-    if (r.error) fail(`${r.error} (node có bật api.enableDemo không?)`);
-    console.log(`⚠ ${r.note}`);
+    const height = needPositional(1, 'Cần số block');
+    const result = await api(`/demo/tamper/${height}`, { method: 'POST' });
+    if (result.error) fail(`${result.error} (node có bật api.enableDemo không?)`);
+    console.log(`⚠ ${result.note}`);
   },
 
   async scenario() {
@@ -417,27 +695,44 @@ TUỲ CHỌN CHUNG
   },
 };
 
+/** Cho mint/burn: không ghi --currency thì lấy đồng tiền mà ví đang ký phát hành */
 async function defaultCurrencyOfIssuer(): Promise<string> {
-  const k = await signerKey();
-  const c = (await currencies()).find((x) => x.issuer === k.address);
-  if (!c) fail('Ví này không phát hành đồng tiền nào — thêm --currency');
-  return c!.code;
+  const key = await signerKey();
+  const currencies = await getCurrencies();
+  const found = currencies.find((currency) => currency.issuer === key.address);
+  if (!found) fail('Ví này không phát hành đồng tiền nào — thêm --currency');
+  return found.code;
 }
 
+/** Đổi --action và các cờ đi kèm thành nội dung đề xuất quản trị */
 async function buildGovAction(action: string): Promise<GovAction> {
   switch (action) {
     case 'freeze':
-    case 'unfreeze':
-      return { type: 'set_frozen', address: await addressOf(need('member')), frozen: action === 'freeze', reason: flag('reason') ?? '' };
-    case 'add-member':
-      return {
-        type: 'add_member',
-        member: { address: need('address'), id: need('id'), name: need('name'), role: (flag('role') ?? 'bank') as Member['role'], country: need('country') },
-      };
-    case 'add-currency':
-      return { type: 'add_currency', currency: { code: need('code').toUpperCase(), name: need('name'), decimals: Number(need('decimals')), issuer: await addressOf(need('issuer')) } };
-    case 'add-validator':
-      return { type: 'add_validator', validator: { id: need('id'), name: need('name'), country: need('country'), publicKey: need('public-key'), url: flag('url') } };
+    case 'unfreeze': {
+      const address = await addressOf(need('member'));
+      return { type: 'set_frozen', address, frozen: action === 'freeze', reason: flag('reason') ?? '' };
+    }
+    case 'add-member': {
+      const address = need('address');
+      const id = need('id');
+      const name = need('name');
+      const role = (flag('role') ?? 'bank') as Member['role'];
+      return { type: 'add_member', member: { address, id, name, role, country: need('country') } };
+    }
+    case 'add-currency': {
+      const code = need('code').toUpperCase();
+      const name = need('name');
+      const decimals = Number(need('decimals'));
+      const issuer = await addressOf(need('issuer'));
+      return { type: 'add_currency', currency: { code, name, decimals, issuer } };
+    }
+    case 'add-validator': {
+      const id = need('id');
+      const name = need('name');
+      const country = need('country');
+      const publicKey = need('public-key');
+      return { type: 'add_validator', validator: { id, name, country, publicKey, url: flag('url') } };
+    }
     case 'remove-validator':
       return { type: 'remove_validator', id: need('id') };
     case 'add-observer':
@@ -451,79 +746,139 @@ async function buildGovAction(action: string): Promise<GovAction> {
 
 /* ═══════════════════════════════════════════════════════════════════════════
    KỊCH BẢN DEMO TRÊN MẠNG THẬT (npm run cli -- scenario)
+   Số tiền ở đây viết thẳng theo đơn vị nhỏ nhất: THB có 2 chữ số lẻ nên
+   '130000000' = 1.300.000 THB; VND không có chữ số lẻ.
    ═══════════════════════════════════════════════════════════════════════════ */
-async function runScenario() {
-  const pw = flag('password') ?? process.env.WALLET_PASSWORD ?? 'demo-password';
-  const w = (id: string) => {
-    try {
-      return loadKeyPair(join(DIR, 'wallets', `${id}.json`), pw);
-    } catch (e) {
-      fail(`${id}: ${(e as Error).message}`);
-    }
-  };
-  const title = (s: string) => console.log(`\n━━━ ${s} ${'━'.repeat(Math.max(0, 70 - s.length))}`);
-  const show = async (...ids: string[]) => {
-    const list = (await api<{ members: (Member & { balances: Record<string, string> })[] }>('/members')).members;
-    for (const id of ids) {
-      const m = list.find((x) => x.id === id)!;
-      console.log(`   ${id.padEnd(8)} ${(await Promise.all(Object.entries(m.balances).map(([c, a]) => fmt(a, c)))).join(' · ') || '—'}`);
-    }
-  };
-  const cbVn = w('cb-vn');
-  const cbTh = w('cb-th');
-  const bankVn = w('bank-vn');
-  const bankTh = w('bank-th');
+interface ScenarioWallets {
+  cbVn: KeyPair;
+  cbTh: KeyPair;
+  bankVn: KeyPair;
+  bankTh: KeyPair;
+}
 
-  title('1. NHTW phát hành token (bảo chứng 1:1 bằng dự trữ đã nộp ngoài chuỗi)');
-  await send('mint', { to: bankVn.address, currency: 'VND', amount: '5000000000', reference: 'bank-vn nộp 5 tỷ VND dự trữ' }, cbVn);
-  await send('mint', { to: bankTh.address, currency: 'THB', amount: '1000000000', reference: 'bank-th nộp 10 triệu THB dự trữ' }, cbTh);
-  await show('bank-vn', 'bank-th');
+async function runScenario(): Promise<void> {
+  const wallets: ScenarioWallets = {
+    cbVn: loadScenarioWallet('cb-vn'),
+    cbTh: loadScenarioWallet('cb-th'),
+    bankVn: loadScenarioWallet('bank-vn'),
+    bankTh: loadScenarioWallet('bank-th'),
+  };
+  await sceneMint(wallets);
+  await scenePayment(wallets);
+  await sceneSwap(wallets);
+  await sceneFailedSwap(wallets);
+  await sceneAudit();
+}
 
-  title('2. Thanh toán xuyên biên giới — không cần tài khoản nostro');
-  const pid = `INV-${Date.now().toString(36).toUpperCase()}`;
-  await send('transfer', { to: bankTh.address, currency: 'VND', amount: '250000000', paymentId: pid, reference: 'Thanh toán hoá đơn xuất khẩu' }, bankVn);
-  console.log(`   Gửi lại đúng lệnh ${pid} lần nữa (mô phỏng hệ thống lõi gửi trùng):`);
-  const dup = createTransaction(
-    { chainId: (await api('/status')).chainId, type: 'transfer', nonce: (await api(`/accounts/${bankVn.address}`)).nextNonce, payload: { to: bankTh.address, currency: 'VND', amount: '250000000', paymentId: pid, reference: '' } },
-    bankVn,
+async function sceneMint({ cbVn, cbTh, bankVn, bankTh }: ScenarioWallets): Promise<void> {
+  printTitle('1. NHTW phát hành token (bảo chứng 1:1 bằng dự trữ đã nộp ngoài chuỗi)');
+  await send(
+    'mint',
+    { to: bankVn.address, currency: 'VND', amount: '5000000000', reference: 'bank-vn nộp 5 tỷ VND dự trữ' },
+    cbVn,
   );
-  const dupRes = await tryPost('/tx', dup);
-  console.log(`   → ${dupRes.ok ? 'được nhận (SAI!)' : `bị từ chối: ${dupRes.error}`}`);
-  await show('bank-vn', 'bank-th');
+  await send(
+    'mint',
+    { to: bankTh.address, currency: 'THB', amount: '1000000000', reference: 'bank-th nộp 10 triệu THB dự trữ' },
+    cbTh,
+  );
+  await showBalances('bank-vn', 'bank-th');
+}
 
-  title('3. Đổi ngoại tệ VND ⇄ THB bằng hoán đổi hai vế đồng thời (PvP)');
+async function scenePayment({ bankVn, bankTh }: ScenarioWallets): Promise<void> {
+  printTitle('2. Thanh toán xuyên biên giới — không cần tài khoản nostro');
+  const paymentId = `INV-${Date.now().toString(36).toUpperCase()}`;
+  const payment = { to: bankTh.address, currency: 'VND', amount: '250000000', paymentId };
+  await send('transfer', { ...payment, reference: 'Thanh toán hoá đơn xuất khẩu' }, bankVn);
+
+  // Lần hai có nonce mới nên nonce không chặn được; chính paymentId trùng mới chặn trả tiền hai lần
+  console.log(`   Gửi lại đúng lệnh ${paymentId} lần nữa (mô phỏng hệ thống lõi gửi trùng):`);
+  const outcome = await sendExpectingRejection('transfer', { ...payment, reference: '' }, bankVn);
+  console.log(`   → ${outcome}`);
+  await showBalances('bank-vn', 'bank-th');
+}
+
+async function sceneSwap({ bankVn, bankTh }: ScenarioWallets): Promise<void> {
+  printTitle('3. Đổi ngoại tệ VND ⇄ THB bằng hoán đổi hai vế đồng thời (PvP)');
   const offer = await send(
     'swap_offer',
-    { counterparty: bankTh.address, give: { currency: 'VND', amount: '1000000000' }, receive: { currency: 'THB', amount: '130000000' }, expiresAt: Date.now() + 600_000 },
+    {
+      counterparty: bankTh.address,
+      give: { currency: 'VND', amount: '1000000000' },
+      receive: { currency: 'THB', amount: '130000000' },
+      expiresAt: Date.now() + 600_000,
+    },
     bankVn,
   );
   console.log('   bank-vn chào đổi 1 tỷ VND lấy 1.300.000 THB — 1 tỷ VND đã bị KHOÁ:');
-  await show('bank-vn');
+  await showBalances('bank-vn');
   await send('swap_accept', { offerId: offer.hash }, bankTh);
   console.log('   bank-th chấp nhận → hai vế chuyển trong CÙNG một giao dịch:');
-  await show('bank-vn', 'bank-th');
+  await showBalances('bank-vn', 'bank-th');
+}
 
-  title('4. Hoán đổi thất bại thì KHÔNG vế nào chạy');
-  const big = await send(
+async function sceneFailedSwap({ bankVn, bankTh }: ScenarioWallets): Promise<void> {
+  printTitle('4. Hoán đổi thất bại thì KHÔNG vế nào chạy');
+  const offer = await send(
     'swap_offer',
-    { counterparty: bankTh.address, give: { currency: 'VND', amount: '100000000' }, receive: { currency: 'THB', amount: '999999999999' }, expiresAt: Date.now() + 600_000 },
+    {
+      counterparty: bankTh.address,
+      give: { currency: 'VND', amount: '100000000' },
+      receive: { currency: 'THB', amount: '999999999999' }, // cố ý đòi nhiều hơn số THB bank-th có
+      expiresAt: Date.now() + 600_000,
+    },
     bankVn,
   );
-  const status = await api('/status');
-  const bad = createTransaction({ chainId: status.chainId, type: 'swap_accept', nonce: (await api(`/accounts/${bankTh.address}`)).nextNonce, payload: { offerId: big.hash } }, bankTh);
-  const badRes = await tryPost('/tx', bad);
-  console.log(`   bank-th chấp nhận khi không đủ THB → ${badRes.ok ? 'được nhận (SAI!)' : `bị từ chối: ${badRes.error}`}`);
-  await send('swap_cancel', { offerId: big.hash }, bankVn);
+  const outcome = await sendExpectingRejection('swap_accept', { offerId: offer.hash }, bankTh);
+  console.log(`   bank-th chấp nhận khi không đủ THB → ${outcome}`);
+  await send('swap_cancel', { offerId: offer.hash }, bankVn);
   console.log('   bank-vn huỷ lệnh chào → tiền đã khoá được hoàn lại:');
-  await show('bank-vn', 'bank-th');
+  await showBalances('bank-vn', 'bank-th');
+}
 
-  title('5. Kiểm toán: phát lại toàn chuỗi');
+async function sceneAudit(): Promise<void> {
+  printTitle('5. Kiểm toán: phát lại toàn chuỗi');
   await commands.verify();
   await commands.currencies();
   console.log('\nXem thêm: npm run cli -- watch  ·  giao diện web: ' + NODE + '/ui/');
 }
 
+/* ── Hàm dùng chung cho các cảnh ────────────────────────────────────────── */
+function loadScenarioWallet(id: string): KeyPair {
+  try {
+    return loadKeyPair(join(DIR, 'wallets', `${id}.json`), demoPassword());
+  } catch (error) {
+    fail(`${id}: ${(error as Error).message}`);
+  }
+}
+
+function printTitle(text: string): void {
+  const line = '━'.repeat(Math.max(0, 70 - text.length));
+  console.log(`\n━━━ ${text} ${line}`);
+}
+
+async function showBalances(...memberIds: string[]): Promise<void> {
+  const members = await fetchMembersWithBalances();
+  for (const id of memberIds) {
+    const found = members.find((member) => member.id === id)!;
+    const amounts = await formatBalances(found.balances);
+    console.log(`   ${id.padEnd(8)} ${amounts.join(' · ') || '—'}`);
+  }
+}
+
+/**
+ * Gửi một giao dịch mà ta BIẾT TRƯỚC node phải từ chối, trả về câu mô tả kết quả.
+ * Không dùng send() vì send() gặp lỗi là thoát, kịch bản sẽ dừng giữa chừng.
+ */
+async function sendExpectingRejection<K extends TxType>(type: K, payload: TxPayloadMap[K], key: KeyPair): Promise<string> {
+  const status = await api<{ chainId: string }>('/status');
+  const account = await api<{ nextNonce: number }>(`/accounts/${key.address}`);
+  const tx = createTransaction({ chainId: status.chainId, type, nonce: account.nextNonce, payload }, key);
+  const result = await tryPost('/tx', tx);
+  return result.ok ? 'được nhận (SAI!)' : `bị từ chối: ${result.error}`;
+}
+
 /* ── Chạy ───────────────────────────────────────────────────────────────── */
-const run = commands[cmd];
-if (!run) fail(`Không có lệnh "${cmd}". Xem: npm run cli -- help`);
-run().catch((e) => fail((e as Error).message));
+const runCommand = commands[commandName];
+if (!runCommand) fail(`Không có lệnh "${commandName}". Xem: npm run cli -- help`);
+runCommand().catch((error) => fail((error as Error).message));

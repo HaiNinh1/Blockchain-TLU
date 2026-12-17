@@ -4,8 +4,9 @@
    • File này làm gì?  • Đọc và kiểm tra file genesis.json.
                        • Dựng genesis mẫu cho mạng thử nghiệm 4 quốc gia:
                          VN (VND), TH (THB), SG (SGD), MY (MYR) — mỗi nước có
-                         một NHTW (validator + bên phát hành) và một ngân hàng
-                         thương mại, cộng một node quan sát của kiểm toán.
+                         một NHTW và một ngân hàng thương mại, cộng một node
+                         quan sát của kiểm toán. NHTW giữ 2 khoá riêng biệt: khoá
+                         node validator để bỏ phiếu, khoá ví cb-… để phát hành tiền.
    • Ai gọi file này?  config/testnet.ts, main.ts, demo.ts, tests/
    • File này gọi ai?  ledger/keys.ts, ledger/state.ts (kiểm tra genesis)
 
@@ -67,18 +68,23 @@ export interface NetworkKeys {
 }
 
 /**
- * Sinh khoá cho mạng mẫu.
+ * Sinh khoá cho mạng mẫu: mỗi nước 3 khoá (node validator, ví NHTW, ví NHTM), cộng 1 khoá node kiểm toán.
  * @param seed bỏ trống = NGẪU NHIÊN (chạy thật); có seed = tất định (chỉ demo/test)
  */
 export function generateNetworkKeys(seed?: string): NetworkKeys {
-  const make = (label: string) => (seed ? keyPairFromPassphrase(`${seed}/${label}`) : generateKeyPair());
+  const makeKey = (label: string): KeyPair => {
+    if (seed) return keyPairFromPassphrase(`${seed}/${label}`);
+    return generateKeyPair();
+  };
   const keys: NetworkKeys = { validators: {}, observers: {}, wallets: {} };
-  for (const c of DEMO_COUNTRIES) {
-    keys.validators[c.validatorId] = make(`validator/${c.validatorId}`);
-    keys.wallets[`cb-${c.validatorId}`] = make(`wallet/cb-${c.validatorId}`);
-    keys.wallets[`bank-${c.validatorId}`] = make(`wallet/bank-${c.validatorId}`);
+  for (const { validatorId } of DEMO_COUNTRIES) {
+    const centralBankId = `cb-${validatorId}`;
+    const bankId = `bank-${validatorId}`;
+    keys.validators[validatorId] = makeKey(`validator/${validatorId}`);
+    keys.wallets[centralBankId] = makeKey(`wallet/${centralBankId}`);
+    keys.wallets[bankId] = makeKey(`wallet/${bankId}`);
   }
-  keys.observers[AUDITOR_ID] = make(`observer/${AUDITOR_ID}`);
+  keys.observers[AUDITOR_ID] = makeKey(`observer/${AUDITOR_ID}`);
   return keys;
 }
 
@@ -92,47 +98,90 @@ export interface BuildGenesisOptions {
 }
 
 /** Dựng genesis.json cho mạng mẫu 4 quốc gia */
-export function buildDemoGenesis(o: BuildGenesisOptions): GenesisDoc {
-  const g: GenesisDoc = {
-    chainId: o.chainId,
-    genesisTime: o.genesisTime,
-    params: { maxTxPerBlock: o.maxTxPerBlock ?? 200 },
+export function buildDemoGenesis(options: BuildGenesisOptions): GenesisDoc {
+  const { keys } = options;
+  const genesis: GenesisDoc = {
+    chainId: options.chainId,
+    genesisTime: options.genesisTime,
+    params: { maxTxPerBlock: options.maxTxPerBlock ?? 200 },
     validators: [],
-    observers: [{ id: AUDITOR_ID, name: 'Cơ quan kiểm toán liên minh (giả lập)', publicKey: o.keys.observers[AUDITOR_ID].publicKey }],
+    observers: [
+      {
+        id: AUDITOR_ID,
+        name: 'Cơ quan kiểm toán liên minh (giả lập)',
+        publicKey: keys.observers[AUDITOR_ID].publicKey,
+      },
+    ],
     members: [],
     currencies: [],
-    balances: [],
+    balances: [], // trống: chưa ai có tiền, NHTW phát hành sau khi mạng chạy
   };
-  for (const c of DEMO_COUNTRIES) {
-    const v = { id: c.validatorId, name: c.nodeName, country: c.country, publicKey: o.keys.validators[c.validatorId].publicKey } as GenesisDoc['validators'][number];
-    if (o.urls?.[c.validatorId]) v.url = o.urls[c.validatorId];
-    g.validators.push(v);
-    const cb = o.keys.wallets[`cb-${c.validatorId}`];
-    const bank = o.keys.wallets[`bank-${c.validatorId}`];
-    g.members.push({ address: cb.address, id: `cb-${c.validatorId}`, name: c.centralBank, role: 'central_bank', country: c.country });
-    g.members.push({ address: bank.address, id: `bank-${c.validatorId}`, name: c.bank, role: 'bank', country: c.country });
-    g.currencies.push({ code: c.currency.code, name: c.currency.name, decimals: c.currency.decimals, issuer: cb.address });
+
+  for (const demo of DEMO_COUNTRIES) {
+    const { country, validatorId } = demo;
+    const centralBankId = `cb-${validatorId}`;
+    const bankId = `bank-${validatorId}`;
+    const centralBankAddress = keys.wallets[centralBankId].address;
+    const bankAddress = keys.wallets[bankId].address;
+
+    // Mỗi nước góp 1 validator, 2 thành viên (NHTW + NHTM) và 1 đồng tiền do NHTW nước đó phát hành
+    // Kiểu GenesisDoc['validators'][number] nghĩa là: MỘT phần tử của mảng validators trong GenesisDoc
+    const validator: GenesisDoc['validators'][number] = {
+      id: validatorId,
+      name: demo.nodeName,
+      country,
+      publicKey: keys.validators[validatorId].publicKey,
+    };
+    const url = options.urls?.[validatorId];
+    if (url) validator.url = url;
+    genesis.validators.push(validator);
+
+    genesis.members.push({
+      address: centralBankAddress,
+      id: centralBankId,
+      name: demo.centralBank,
+      role: 'central_bank',
+      country,
+    });
+    genesis.members.push({ address: bankAddress, id: bankId, name: demo.bank, role: 'bank', country });
+
+    const { code, name, decimals } = demo.currency;
+    genesis.currencies.push({ code, name, decimals, issuer: centralBankAddress });
   }
-  validateGenesisDoc(g);
-  return g;
+
+  validateGenesisDoc(genesis);
+  return genesis;
 }
 
-/** Kiểm tra genesis — ném lỗi kèm lý do nếu sai */
-export function validateGenesisDoc(g: GenesisDoc): void {
-  if (!g || typeof g !== 'object') throw new Error('genesis.json rỗng');
-  if (typeof g.chainId !== 'string' || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(g.chainId)) throw new Error('chainId không hợp lệ (chữ thường, số, gạch nối)');
-  if (!Number.isSafeInteger(g.genesisTime) || g.genesisTime <= 0) throw new Error('genesisTime không hợp lệ');
-  if (!g.params || !Number.isInteger(g.params.maxTxPerBlock) || g.params.maxTxPerBlock < 1) throw new Error('params.maxTxPerBlock không hợp lệ');
-  WorldState.fromGenesis(g); // kiểm tra toàn bộ luật nghiệp vụ (trùng mã, bên phát hành phải là NHTW…)
+/** Kiểm tra genesis — ném lỗi kèm lý do nếu sai. Genesis sai thì node không được phép khởi động */
+export function validateGenesisDoc(genesis: GenesisDoc): void {
+  if (!genesis || typeof genesis !== 'object') throw new Error('genesis.json rỗng');
+
+  const { chainId, genesisTime, params } = genesis;
+  if (typeof chainId !== 'string' || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(chainId)) {
+    throw new Error('chainId không hợp lệ (chữ thường, số, gạch nối)');
+  }
+  if (!Number.isSafeInteger(genesisTime) || genesisTime <= 0) throw new Error('genesisTime không hợp lệ');
+  if (!params || !Number.isInteger(params.maxTxPerBlock) || params.maxTxPerBlock < 1) {
+    throw new Error('params.maxTxPerBlock không hợp lệ');
+  }
+
+  // Dựng thử sổ cái để kiểm tra toàn bộ luật nghiệp vụ (trùng mã, bên phát hành phải là NHTW…)
+  WorldState.fromGenesis(genesis);
 }
 
+/**
+ * Đọc genesis.json. Mọi node phải dùng CÙNG một file: khác chainId, thời điểm, validator hay
+ * thành viên thì block #0 khác nhau. Riêng `params` không nằm trong block #0 nên lệch sẽ
+ * không lộ ra ngay.
+ */
 export function loadGenesis(path: string): GenesisDoc {
-  let g: GenesisDoc;
+  let genesis: GenesisDoc;
   try {
-    g = JSON.parse(readFileSync(path, 'utf8')) as GenesisDoc;
-  } catch (e) {
-    throw new Error(`Không đọc được ${path}: ${(e as Error).message}`);
+    genesis = JSON.parse(readFileSync(path, 'utf8')) as GenesisDoc;
+  } catch (error) {
+    throw new Error(`Không đọc được ${path}: ${(error as Error).message}`);
   }
-  validateGenesisDoc(g);
-  return g;
+  validateGenesisDoc(genesis);
+  return genesis;
 }

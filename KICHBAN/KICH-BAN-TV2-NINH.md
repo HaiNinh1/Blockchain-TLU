@@ -36,7 +36,7 @@ Trên Windows, nếu không chạy được `kill`/`tail` thì dùng `npm run de
 
 ## 2. Màn demo trực tiếp (~4 phút)
 
-### Nhịp 1 — Ai tạo ra tiền? (`state.ts › mint`, `genesis.ts`)
+### Nhịp 1 — Ai tạo ra tiền? (`state.ts › applyMint`, `genesis.ts`)
 
 ```bash
 npm run cli -- members
@@ -51,7 +51,7 @@ npm run cli -- balances
   giao dịch đã ký. Khoá bí mật không bao giờ rời máy."*
 - Chỉ dòng `✔ Đã chốt trong block #… (0.4 giây sau khi gửi)`.
 
-### Nhịp 2 — Chuyển tiền xuyên biên giới và chống ghi trùng (`state.ts › transfer`)
+### Nhịp 2 — Chuyển tiền xuyên biên giới và chống ghi trùng (`state.ts › applyTransfer`)
 
 ```bash
 npm run cli -- transfer --from bank-vn --to bank-th --currency VND --amount 250000000 --payment-id INV-001
@@ -63,7 +63,7 @@ npm run cli -- payment bank-vn INV-001
   còn `paymentId` chống **hai giao dịch khác nhau cho cùng một lệnh thanh toán**, ví dụ hệ thống lõi của
   ngân hàng gửi lại vì tưởng lần đầu bị lỗi."*
 
-### Nhịp 3 — Đổi ngoại tệ PvP (`state.ts › swap_offer, swap_accept, swap_cancel`)
+### Nhịp 3 — Đổi ngoại tệ PvP (`state.ts › applySwapOffer, applySwapAccept, applySwapCancel`)
 
 ```bash
 npm run cli -- swap-offer --from bank-vn --to bank-th --give 1000000000:VND --receive 1300000:THB
@@ -116,7 +116,7 @@ npx vitest run tests/ledger.test.ts                        # 30 kiểm thử ph�
 | 2 | `src/ledger/keystore.ts` | Ví mã hoá: PBKDF2-SHA256 600.000 vòng → khoá AES-256-GCM; file quyền 0600; trình duyệt giải mã được bằng WebCrypto |
 | 3 | `src/ledger/amount.ts` | Số tiền = chuỗi số nguyên ở đơn vị nhỏ nhất, tính bằng BigInt; `parseUnits`/`formatUnits` đổi theo số chữ số thập phân |
 | 4 | `src/ledger/transaction.ts` | Giao dịch 8 loại; ký trên JSON chuẩn hoá có `chainId`; `validateTransaction` = lớp kiểm tra không cần sổ cái |
-| 5 | `src/ledger/state.ts` | Sổ cái: số dư theo từng đồng tiền, thành viên, đồng tiền, validator, lệnh chào, đề xuất, `paymentId`; hàm `execute` chứa toàn bộ luật nghiệp vụ |
+| 5 | `src/ledger/state.ts` | Sổ cái: số dư theo từng đồng tiền, thành viên, đồng tiền, validator, lệnh chào, đề xuất, `paymentId`; hàm `execute` chọn luật theo loại giao dịch, mỗi loại một hàm: `applyTransfer`, `applyMint`, `applySwapAccept`… |
 | 6 | `src/ledger/mempool.ts` | Hàng đợi có sổ nháp: nhận giao dịch chỉ khi áp dụng được nối tiếp; `reap` theo thứ tự đến; `update` sau mỗi block |
 | 7 | `src/config/genesis.ts` | `DEMO_COUNTRIES` (4 nước), `buildDemoGenesis`, `validateGenesisDoc` |
 | 8 | `src/cli/index.ts` | `send()` ký và gửi rồi chờ chốt; `scenario` chạy trọn kịch bản nghiệp vụ |
@@ -128,7 +128,7 @@ npx vitest run tests/ledger.test.ts                        # 30 kiểm thử ph�
 - **`keys.ts`:** khoá bí mật là seed 32 byte (hex). `verifySignature` bắt lỗi và trả `false` khi gặp dữ liệu rác, không làm sập node.
 - **`transaction.ts` — lớp 1:** đúng `chainId` · loại hợp lệ · nonce và timestamp là số nguyên · khoá công khai đúng định dạng · **địa chỉ gửi khớp khoá công khai** · nội dung hợp lệ theo từng loại (số tiền nguyên dương, không tự chuyển cho mình, `paymentId` 1–64 ký tự, hai vế PvP khác đồng tiền…) · **mã băm khớp nội dung** · **chữ ký đúng**.
 - **`state.ts` — lớp 2:** nonce đúng bằng nonce hiện tại · người gửi và người nhận là thành viên, không bị đóng băng · đồng tiền đã được chấp nhận · đủ số dư · `paymentId` chưa dùng · chỉ bên phát hành được `mint`/`burn` · chỉ đúng đối tác được `swap_accept` · chỉ validator được đề xuất/phê duyệt quản trị.
-- **"Tất cả hoặc không":** `applyTransaction` chạy trên `clone()`, thành công mới thay bản gốc. Block cũng vậy (`applyTransactions`).
+- **"Tất cả hoặc không":** với một giao dịch, `applyTransaction` kiểm tra đủ mọi điều kiện rồi mới ghi, nên giao dịch lỗi không đổi gì. Với cả block, `blockchain.ts › executeBlock` chạy trên bản sao (`clone()`), một giao dịch lỗi thì bỏ cả bản sao.
 - **Bất biến:** với mỗi đồng tiền, tổng cung = tổng số dư + phần đang ký quỹ (có kiểm thử).
 - **`mempool.ts`:** tối đa 5.000 giao dịch, 200 mỗi người gửi, quá 10 phút thì bỏ. Giao dịch bị loại được ghi lý do, tra được qua `GET /txs/:hash`.
 

@@ -5,19 +5,22 @@
                       (cặp khoá + địa chỉ 0x...), ký số và xác minh chữ ký
                       để chứng minh quyền sở hữu mà không cần máy chủ trung tâm.
    • File này làm gì?  Sinh cặp khoá, KÝ dữ liệu và XÁC MINH chữ ký.
-   • Ai gọi file này?  ledger/transaction.ts, ledger/keystore.ts, consensus/*,
-                       network/auth.ts, config/testnet.ts, cli/index.ts
+   • Ai gọi file này?  ledger/transaction.ts, ledger/keystore.ts, ledger/state.ts,
+                       core/block.ts, consensus/*, network/auth.ts,
+                       config/genesis.ts, cli/index.ts
    • File này gọi ai?  Thư viện crypto có sẵn của Node.js, core/hash.ts
 
-   💡 MÃ HOÁ BẤT ĐỐI XỨNG — giải thích bằng đời thường:
-      • Khoá riêng (private key) = chữ ký tay của bạn → GIỮ BÍ MẬT, dùng để KÝ.
-      • Khoá công khai (public key) = mẫu chữ ký treo ở ngân hàng → công bố cho
+   💡 CHỮ KÝ SỐ (thuộc mật mã khoá bất đối xứng) — giải thích bằng đời thường:
+      • Khoá riêng (private key) = con dấu chỉ mình bạn giữ → BÍ MẬT, dùng để KÝ.
+      • Khoá công khai (public key) = mẫu dấu đăng ký ở ngân hàng → công bố cho
         mọi người, dùng để KIỂM TRA chữ ký có phải của bạn không.
+      • Ở đây chỉ KÝ chứ KHÔNG mã hoá: nội dung giao dịch ai trong mạng cũng đọc
+        được. Việc mã hoá (cất khoá riêng bằng mật khẩu) nằm ở keystore.ts.
       • Từ khoá công khai KHÔNG suy ngược ra khoá riêng được (bài toán logarit
         rời rạc trên đường cong elliptic — chưa ai giải nổi).
       ⇒ Ai cũng kiểm tra được chữ ký của bạn, nhưng không ai giả được nó.
    ═══════════════════════════════════════════════════════════════════════════ */
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
 import { sha256 } from '../core/hash.js';
 
 /* TÁC DỤNG & Ý NGHĨA CỦA 2 HẰNG SỐ NÀY:
@@ -35,8 +38,8 @@ const SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');          // 
  * • Ví KHÔNG hề đựng tiền — tiền chỉ là con số ghi trên sổ cái chung (`WorldState`).
  * • Ví thực chất là CHÙM CHÌA KHOÁ + SỐ TÀI KHOẢN để chứng minh quyền tiêu tiền khi
  *   không có ngân hàng trung tâm quản lý đăng nhập hay gửi mã OTP:
- *     - `privateKey` = chữ ký tay / mã PIN bí mật (dùng để KÝ lệnh chuyển tiền).
- *     - `publicKey`  = mẫu chữ ký treo công khai (để 4 node đối chiếu chữ ký).
+ *     - `privateKey` = con dấu bí mật (dùng để KÝ lệnh chuyển tiền).
+ *     - `publicKey`  = mẫu dấu công khai (để 4 node đối chiếu chữ ký).
  *     - `address`    = số tài khoản rút gọn `0x...` (đưa cho người khác chuyển tiền vào).
  */
 export interface KeyPair {
@@ -56,27 +59,41 @@ export function addressFromPublicKey(publicKeyHex: string): string {
   return '0x' + sha256(Buffer.from(publicKeyHex, 'hex')).slice(0, 40);
 }
 
+/** Ghép header PKCS8 + 32 byte lõi → khoá riêng dạng đối tượng mà `node:crypto` dùng được */
+function toPrivateKeyObject(privateKeyHex: string): KeyObject {
+  return createPrivateKey({
+    key: Buffer.concat([PKCS8_PREFIX, Buffer.from(privateKeyHex, 'hex')]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+}
+
+/** Ghép header SPKI + 32 byte lõi → khoá công khai dạng đối tượng mà `node:crypto` dùng được */
+function toPublicKeyObject(publicKeyHex: string): KeyObject {
+  return createPublicKey({
+    key: Buffer.concat([SPKI_PREFIX, Buffer.from(publicKeyHex, 'hex')]),
+    format: 'der',
+    type: 'spki',
+  });
+}
+
 /**
  * TÁC DỤNG (hàm lõi): Từ "hạt giống" 32 byte (`privateKey`) suy 1 chiều ra `{ privateKey, publicKey, address }`.
  * Ý NGHĨA:
  * • Gom quy trình dựng ví về 1 chỗ duy nhất để cả 2 cách tạo ví bên dưới đều dùng chung.
- * • Lúc tạo giao dịch (`transaction.ts`), chỉ cần đưa `privateKey` là tự suy ra đúng `publicKey`
- *   và địa chỉ `from` tương ứng, tránh nhập nhầm sang ví người khác.
+ * • Khi mở file ví (`keystore.ts`), từ khoá riêng tính lại được `publicKey` và `address`, rồi so
+ *   với địa chỉ ghi trong file: không khớp tức là file đã hỏng hoặc bị sửa.
  */
 export function keyPairFromSeed(seedHex: string): KeyPair {
   // Đổi hex sang Buffer và kiểm tra bắt buộc dài đúng 32 byte
-  const hatGiong = Buffer.from(seedHex, 'hex');
-  if (hatGiong.length !== 32) throw new Error('Hạt giống phải dài đúng 32 byte');
+  const seed = Buffer.from(seedHex, 'hex');
+  if (seed.length !== 32) throw new Error('Hạt giống phải dài đúng 32 byte');
 
-  // Bước 1: Ghép header PKCS8 + 32 byte lõi thành khoá riêng chuẩn DER để Node.js đọc được
-  const khoaRieng = createPrivateKey({
-    key: Buffer.concat([PKCS8_PREFIX, hatGiong]),
-    format: 'der',
-    type: 'pkcs8',
-  });
+  // Bước 1: Đổi 32 byte lõi thành khoá riêng mà Node.js hiểu
+  const privateKeyObject = toPrivateKeyObject(seedHex);
 
   // Bước 2: Suy ra khoá công khai từ khoá riêng, xuất SPKI DER (44 byte) rồi bóc 32 byte lõi cuối
-  const spki = createPublicKey(khoaRieng).export({ format: 'der', type: 'spki' }) as Buffer;
+  const spki = createPublicKey(privateKeyObject).export({ format: 'der', type: 'spki' }) as Buffer;
   const publicKey = spki.subarray(spki.length - 32).toString('hex');
 
   // Bước 3: Tính địa chỉ ví từ publicKey và trả về bộ 3 hoàn chỉnh
@@ -87,14 +104,14 @@ export function keyPairFromSeed(seedHex: string): KeyPair {
  * TÁC DỤNG: "Sinh ví" NGẪU NHIÊN thật (mỗi lần gọi tạo ra 1 tài khoản mới hoàn toàn, giống MetaMask).
  * Ý NGHĨA:
  * • "Sinh ví" là bước tạo tài khoản mới để một người mới tham gia mạng có địa chỉ nhận tiền và khoá ký.
- * • Trong thực tế việc tạo ví BẮT BUỘC phải sinh ngẫu nhiên an toàn thế này chứ không sinh từ mật khẩu;
- *   cài đặt sẵn hàm này giúp module ví đúng chuẩn bảo mật và sẵn sàng mở rộng cho người dùng thật.
+ * • Ví thật BẮT BUỘC phải sinh ngẫu nhiên, không sinh từ mật khẩu hay câu chữ dễ đoán.
+ *   Lệnh `testnet` và `keygen` đều dùng hàm này.
  */
 export function generateKeyPair(): KeyPair {
   const { privateKey } = generateKeyPairSync('ed25519');
   const der = privateKey.export({ format: 'der', type: 'pkcs8' }) as Buffer;
-  const hatGiong = der.subarray(der.length - 32).toString('hex');
-  return keyPairFromSeed(hatGiong);
+  const seedHex = der.subarray(der.length - 32).toString('hex'); // bỏ header, giữ 32 byte lõi
+  return keyPairFromSeed(seedHex);
 }
 
 /**
@@ -114,12 +131,8 @@ export function keyPairFromPassphrase(passphrase: string): KeyPair {
  * • Tham số đầu là `null` vì Ed25519 tự tích hợp hàm băm SHA-512 bên trong, không cần chỉ định ngoài.
  */
 export function signMessage(message: string, privateKeyHex: string): string {
-  const khoaRieng = createPrivateKey({
-    key: Buffer.concat([PKCS8_PREFIX, Buffer.from(privateKeyHex, 'hex')]),
-    format: 'der',
-    type: 'pkcs8',
-  });
-  return sign(null, Buffer.from(message, 'utf8'), khoaRieng).toString('hex');
+  const signature = sign(null, Buffer.from(message, 'utf8'), toPrivateKeyObject(privateKeyHex));
+  return signature.toString('hex');
 }
 
 /**
@@ -131,12 +144,9 @@ export function signMessage(message: string, privateKeyHex: string): string {
  */
 export function verifySignature(message: string, signatureHex: string, publicKeyHex: string): boolean {
   try {
-    const khoaCongKhai = createPublicKey({
-      key: Buffer.concat([SPKI_PREFIX, Buffer.from(publicKeyHex, 'hex')]),
-      format: 'der',
-      type: 'spki',
-    });
-    return verify(null, Buffer.from(message, 'utf8'), khoaCongKhai, Buffer.from(signatureHex, 'hex'));
+    const messageBytes = Buffer.from(message, 'utf8');
+    const signature = Buffer.from(signatureHex, 'hex');
+    return verify(null, messageBytes, toPublicKeyObject(publicKeyHex), signature);
   } catch {
     return false;
   }

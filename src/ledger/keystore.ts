@@ -52,67 +52,115 @@ export interface PlainKeyFile {
 
 export type KeyFile = EncryptedKeyFile | PlainKeyFile;
 
-/** Mã hoá cặp khoá bằng mật khẩu */
-export function encryptKey(kp: KeyPair, password: string, label?: string, iterations = DEFAULT_KDF_ITERATIONS): EncryptedKeyFile {
+/** Số byte của thẻ xác thực mà AES-GCM sinh ra, nằm ở cuối `ciphertext` */
+const AUTH_TAG_LENGTH = 16;
+
+/**
+ * Mật khẩu → khoá AES 32 byte. Cố ý băm đi băm lại 600.000 vòng cho CHẬM: người dùng chỉ chờ
+ * một lần, còn kẻ dò mật khẩu phải chờ ở mỗi lần thử.
+ */
+function deriveAesKey(password: string, salt: Buffer, iterations: number): Buffer {
+  return pbkdf2Sync(password, salt, iterations, 32, 'sha256');
+}
+
+/** Mã hoá cặp khoá bằng mật khẩu. Chỉ khoá riêng bị mã hoá; địa chỉ và khoá công khai vốn không bí mật */
+export function encryptKey(
+  keyPair: KeyPair,
+  password: string,
+  label?: string,
+  iterations = DEFAULT_KDF_ITERATIONS,
+): EncryptedKeyFile {
   if (!password || password.length < 8) throw new Error('Mật khẩu keystore phải dài ít nhất 8 ký tự');
+
+  // ① Số ngẫu nhiên, không cần giữ bí mật nên ghi thẳng vào file.
+  //    salt: hai ví trùng mật khẩu vẫn ra hai khoá AES khác nhau · iv: mỗi lần mã hoá ra bản mã khác nhau
   const salt = randomBytes(16);
   const iv = randomBytes(12);
-  const key = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const ct = Buffer.concat([cipher.update(Buffer.from(kp.privateKey, 'hex')), cipher.final(), cipher.getAuthTag()]);
+
+  // ② Mật khẩu → khoá AES
+  const aesKey = deriveAesKey(password, salt, iterations);
+
+  // ③ Mã hoá khoá riêng; thẻ xác thực nối vào cuối để lúc giải mã biết có đúng mật khẩu không
+  const cipher = createCipheriv('aes-256-gcm', aesKey, iv);
+  const encrypted = Buffer.concat([cipher.update(Buffer.from(keyPair.privateKey, 'hex')), cipher.final()]);
+  const ciphertext = Buffer.concat([encrypted, cipher.getAuthTag()]);
+
   return {
     version: 1,
     kind: 'encrypted',
     label,
-    address: kp.address,
-    publicKey: kp.publicKey,
+    address: keyPair.address,
+    publicKey: keyPair.publicKey,
     crypto: {
       kdf: 'pbkdf2-sha256',
       iterations,
       salt: salt.toString('hex'),
       cipher: 'aes-256-gcm',
       iv: iv.toString('hex'),
-      ciphertext: ct.toString('hex'),
+      ciphertext: ciphertext.toString('hex'),
     },
   };
 }
 
-/** Giải mã — sai mật khẩu thì ném lỗi */
+/** Giải mã (làm ngược encryptKey) — sai mật khẩu thì ném lỗi */
 export function decryptKey(file: EncryptedKeyFile, password: string): KeyPair {
-  const { salt, iv, ciphertext, iterations } = file.crypto;
-  const key = pbkdf2Sync(password, Buffer.from(salt, 'hex'), iterations, 32, 'sha256');
-  const data = Buffer.from(ciphertext, 'hex');
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'hex'));
-  decipher.setAuthTag(data.subarray(data.length - 16));
-  let seed: Buffer;
+  // ① Tính lại khoá AES từ mật khẩu + salt ghi trong file
+  const salt = Buffer.from(file.crypto.salt, 'hex');
+  const iv = Buffer.from(file.crypto.iv, 'hex');
+  const aesKey = deriveAesKey(password, salt, file.crypto.iterations);
+
+  // ② Tách bản mã và thẻ xác thực
+  const ciphertext = Buffer.from(file.crypto.ciphertext, 'hex');
+  const tagStart = ciphertext.length - AUTH_TAG_LENGTH;
+  const encrypted = ciphertext.subarray(0, tagStart);
+  const authTag = ciphertext.subarray(tagStart);
+
+  // ③ Giải mã. final() so thẻ xác thực, không khớp thì ném lỗi
+  const decipher = createDecipheriv('aes-256-gcm', aesKey, iv);
+  decipher.setAuthTag(authTag);
+  let privateKey: Buffer;
   try {
-    seed = Buffer.concat([decipher.update(data.subarray(0, data.length - 16)), decipher.final()]);
+    privateKey = Buffer.concat([decipher.update(encrypted), decipher.final()]);
   } catch {
     throw new Error('Sai mật khẩu hoặc file khoá đã bị sửa');
   }
-  const kp = keyPairFromSeed(seed.toString('hex'));
-  if (kp.address !== file.address) throw new Error('File khoá không nhất quán (địa chỉ không khớp)');
-  return kp;
+
+  // ④ Địa chỉ ghi trong file không được mã hoá nên có thể bị sửa → tính lại và so
+  const keyPair = keyPairFromSeed(privateKey.toString('hex'));
+  if (keyPair.address !== file.address) throw new Error('File khoá không nhất quán (địa chỉ không khớp)');
+  return keyPair;
 }
 
-export function plainKeyFile(kp: KeyPair, label?: string): PlainKeyFile {
-  return { version: 1, kind: 'plain', label, address: kp.address, publicKey: kp.publicKey, privateKey: kp.privateKey };
+/** Nội dung file khoá không mã hoá (dành cho node) */
+export function plainKeyFile(keyPair: KeyPair, label?: string): PlainKeyFile {
+  return {
+    version: 1,
+    kind: 'plain',
+    label,
+    address: keyPair.address,
+    publicKey: keyPair.publicKey,
+    privateKey: keyPair.privateKey,
+  };
 }
 
-/** Ghi file khoá với quyền 0600 (chỉ chủ sở hữu đọc được) */
+/**
+ * Ghi file khoá với quyền 0600 (Linux/macOS: chỉ chủ sở hữu đọc được).
+ * Trên Windows quyền này KHÔNG chặn được người dùng khác đọc file.
+ */
 export function saveKeyFile(path: string, file: KeyFile): void {
   writeFileSync(path, JSON.stringify(file, null, 2) + '\n', { mode: 0o600 });
   try {
     chmodSync(path, 0o600);
   } catch {
-    /* Windows không hỗ trợ chmod — bỏ qua */
+    /* Hệ thống tệp không hỗ trợ đổi quyền thì bỏ qua */
   }
 }
 
+/** Đọc file và kiểm tra đúng là file khoá (chưa giải mã) */
 export function readKeyFile(path: string): KeyFile {
   const file = JSON.parse(readFileSync(path, 'utf8')) as KeyFile;
-  if (file?.version !== 1 || (file.kind !== 'plain' && file.kind !== 'encrypted'))
-    throw new Error(`${path} không phải file khoá hợp lệ`);
+  const knownKind = file?.kind === 'plain' || file?.kind === 'encrypted';
+  if (file?.version !== 1 || !knownKind) throw new Error(`${path} không phải file khoá hợp lệ`);
   return file;
 }
 
@@ -120,9 +168,9 @@ export function readKeyFile(path: string): KeyFile {
 export function loadKeyPair(path: string, password?: string): KeyPair {
   const file = readKeyFile(path);
   if (file.kind === 'plain') {
-    const kp = keyPairFromSeed(file.privateKey);
-    if (kp.address !== file.address) throw new Error(`${path}: địa chỉ không khớp khoá`);
-    return kp;
+    const keyPair = keyPairFromSeed(file.privateKey);
+    if (keyPair.address !== file.address) throw new Error(`${path}: địa chỉ không khớp khoá`);
+    return keyPair;
   }
   if (password === undefined) throw new Error(`${path} được mã hoá — cần mật khẩu`);
   return decryptKey(file, password);
