@@ -5,7 +5,7 @@ mỗi lần chạy script; sửa thẳng trong Word sẽ bị ghi đè.
 
 ```bash
 npm run report                       # = uv run scripts/md2docx.py  → BaoCao_Blockchain-TLU.docx
-uv run scripts/md2docx.py --pdf      # thêm bản PDF (cần LibreOffice), mục lục được cập nhật sẵn
+uv run scripts/md2docx.py --pdf      # thêm bản PDF (Word trên Windows hoặc LibreOffice), mục lục được cập nhật sẵn
 ```
 
 Yêu cầu: [`uv`](https://docs.astral.sh/uv/) (tự cài `python-docx`, `pyyaml`), `pandoc` ≥ 3,
@@ -59,6 +59,9 @@ mới bị vẽ lại. Ảnh quá rộng hoặc quá cao được tự thu nhỏ
 ```markdown
 ![Hình 11. Trang tổng quan](images/ui-tong-quan.png){width=16cm}
 ```
+
+**Danh mục hình / bảng** tự sinh từ chú thích: đặt một đoạn văn chỉ gồm `[[DANH_MUC_HINH]]` hoặc
+`[[DANH_MUC_BANG]]` ở chỗ muốn chèn (xem phần đầu `baocao.md`).
 
 **Đánh số hình và bảng bằng tay**, theo thứ tự xuất hiện. Thêm hoặc bớt một hình thì nhớ đánh lại số
 các hình sau nó, và các chỗ nhắc tới chúng (`Hình 9`, `Bảng 10`).

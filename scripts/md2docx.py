@@ -408,6 +408,25 @@ def build_toc(doc, title: str) -> list:
     return new_elements(body, start)
 
 
+CAPTION_LISTS = {
+    "[[DANH_MUC_HINH]]": r'TOC \h \z \t "Image Caption,1"',
+    "[[DANH_MUC_BANG]]": r'TOC \h \z \t "Table Caption,1"',
+}
+
+
+def build_caption_lists(doc) -> None:
+    """Đoạn văn chỉ gồm [[DANH_MUC_HINH]] / [[DANH_MUC_BANG]] → danh mục hình / bảng tự sinh từ chú thích."""
+    for p in doc.paragraphs:
+        instr = CAPTION_LISTS.get(p.text.strip())
+        if not instr:
+            continue
+        for r in list(p._p):
+            if r.tag != qn("w:pPr"):
+                p._p.remove(r)
+        p.paragraph_format.first_line_indent = Cm(0)
+        add_field(p, instr, "Mở bằng Word và chọn Yes khi được hỏi cập nhật trường để hiện danh mục.")
+
+
 def move_to_front(doc, elements: list) -> None:
     body = doc.element.body
     for i, el in enumerate(elements):
@@ -517,6 +536,7 @@ def postprocess(docx_path: Path, meta: dict, base: Path) -> None:
     toc = build_toc(doc, meta.get("toc_title", "MỤC LỤC"))
     cover = build_cover(doc, meta.get("cover", {}), base) if meta.get("cover") else []
     move_to_front(doc, cover + toc)
+    build_caption_lists(doc)
     format_tables(doc)
     space_after_tables(doc)
     fit_images(doc)
@@ -558,10 +578,48 @@ except Exception:
 """
 
 
+WORD_PS = r"""
+$ErrorActionPreference = 'Stop'
+$word = New-Object -ComObject Word.Application
+$word.Visible = $false
+$word.DisplayAlerts = 0
+try {
+  $doc = $word.Documents.Open($args[0], $false, $false)
+  for ($i = 0; $i -lt 2; $i++) {
+    foreach ($t in $doc.TablesOfContents) { $t.Update() }
+    $doc.Fields.Update() | Out-Null
+  }
+  $doc.Save()
+  $doc.ExportAsFixedFormat($args[1], 17)
+  $doc.Close($false)
+} finally {
+  $word.Quit()
+}
+"""
+
+
+def export_pdf_word(docx: Path, pdf: Path) -> bool:
+    """Windows có Microsoft Word: cập nhật mục lục/danh mục ngay trong file .docx rồi xuất PDF."""
+    ps = shutil.which("pwsh") or shutil.which("powershell")
+    if sys.platform != "win32" or not ps:
+        return False
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "export.ps1"
+        script.write_text(WORD_PS, encoding="utf-8-sig")
+        r = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), str(docx.resolve()), str(pdf.resolve())],
+                           capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:
+        log(f"⚠ Word không xuất được PDF: {r.stderr.strip()[:300]}")
+        return False
+    return True
+
+
 def export_pdf(docx: Path, pdf: Path) -> None:
+    if export_pdf_word(docx, pdf):
+        return
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
-        die("Không tìm thấy LibreOffice (soffice) để xuất PDF")
+        die("Không tìm thấy Microsoft Word (Windows) hay LibreOffice (soffice) để xuất PDF")
     sys_python = shutil.which("python3", path="/usr/bin:/usr/local/bin") or "python3"
     has_uno = subprocess.run([sys_python, "-c", "import uno"], capture_output=True).returncode == 0
     with tempfile.TemporaryDirectory() as tmp:
