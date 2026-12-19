@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["python-docx>=1.1", "pyyaml>=6"]
+# dependencies = ["python-docx>=1.1", "pyyaml>=6", "pillow>=10"]
 # ///
 """
 Chuyển báo cáo Markdown → Word (.docx), tuỳ chọn xuất thêm PDF.
@@ -42,9 +42,10 @@ from docx import Document
 from docx.enum.section import WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Cm, Emu, Pt, RGBColor
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 FONT = "Times New Roman"
@@ -81,26 +82,54 @@ MERMAID_RE = re.compile(r"^```mermaid[ \t]*\n(.*?)^```[ \t]*$", re.S | re.M)
 DIAGRAM_FONT = "Arial, Liberation Sans, sans-serif"
 MERMAID_CONFIG = {
     "theme": "base",
+    "look": "classic",
     "themeVariables": {
         "fontFamily": DIAGRAM_FONT,
         "fontSize": "16px",
-        "primaryColor": "#eef3fa",
-        "primaryBorderColor": "#4a6a96",
-        "primaryTextColor": "#1a202c",
-        "lineColor": "#4a5568",
-        "secondaryColor": "#f6f8fb",
-        "tertiaryColor": "#fbfcfd",
-        "clusterBkg": "#f7f9fc",
-        "clusterBorder": "#a7b4c6",
-        "noteBkgColor": "#fff7d6",
-        "noteBorderColor": "#c8a43a",
-        "noteTextColor": "#1a202c",
-        "actorBkg": "#eef3fa",
-        "actorBorder": "#4a6a96",
-        "signalColor": "#2d3748",
-        "signalTextColor": "#1a202c",
+        "background": "#ffffff",
+        "primaryColor": "#ffffff",
+        "primaryBorderColor": "#000000",
+        "primaryTextColor": "#000000",
+        "lineColor": "#000000",
+        "secondaryColor": "#f2f2f2",
+        "secondaryBorderColor": "#000000",
+        "secondaryTextColor": "#000000",
+        "tertiaryColor": "#ffffff",
+        "tertiaryBorderColor": "#000000",
+        "tertiaryTextColor": "#000000",
+        "clusterBkg": "#ffffff",
+        "clusterBorder": "#000000",
+        "edgeLabelBackground": "#ffffff",
+        "noteBkgColor": "#f2f2f2",
+        "noteBorderColor": "#000000",
+        "noteTextColor": "#000000",
+        "actorBkg": "#ffffff",
+        "actorBorder": "#000000",
+        "actorTextColor": "#000000",
+        "signalColor": "#000000",
+        "signalTextColor": "#000000",
+        "labelBoxBkgColor": "#ffffff",
+        "labelBoxBorderColor": "#000000",
+        "labelTextColor": "#000000",
+        "loopTextColor": "#000000",
+        "activationBorderColor": "#000000",
+        "activationBkgColor": "#e6e6e6",
+        "sequenceNumberColor": "#ffffff",
     },
-    "flowchart": {"useMaxWidth": False, "htmlLabels": True, "curve": "basis", "padding": 10, "wrappingWidth": 260},
+    "themeCSS": (
+        "* { filter: none !important; box-shadow: none !important; text-shadow: none !important; } "
+        ".node rect, .node circle, .node ellipse, .node polygon, .node path, "
+        ".basic.label-container, .label-container, .cluster rect, rect.outer, rect.inner, "
+        ".actor, .note, .labelBox, .loopLine, .statediagram-state rect, g.stateGroup rect { "
+        "stroke: #000000 !important; stroke-width: 1.5px !important; filter: none !important; box-shadow: none !important; } "
+        ".cluster rect { stroke: #000000 !important; stroke-width: 1.5px !important; fill: #ffffff !important; } "
+        ".edgeLabel, .edgeLabel span, .edgeLabel p, .edgeLabel rect, .labelBkg { "
+        "background-color: #ffffff !important; fill: #ffffff !important; border: none !important; } "
+        "path.flowchart-link, .edgePath path, .messageLine0, .messageLine1, .transition { "
+        "stroke: #000000 !important; stroke-width: 1.5px !important; } "
+        ".marker, marker path { fill: #000000 !important; stroke: #000000 !important; }"
+    ),
+    "flowchart": {"useMaxWidth": False, "htmlLabels": True, "curve": "basis", "padding": 14, "wrappingWidth": 260},
     "sequence": {
         "useMaxWidth": False, "mirrorActors": False, "wrap": True, "width": 170, "actorMargin": 50, "noteMargin": 8,
         "actorFontFamily": DIAGRAM_FONT, "noteFontFamily": DIAGRAM_FONT, "messageFontFamily": DIAGRAM_FONT,
@@ -156,6 +185,9 @@ def render_mermaid(md: str, build: Path) -> str:
             )
             if r.returncode != 0 or not png.exists():
                 die(f"Không vẽ được sơ đồ '{caption or digest}':\n{r.stderr or r.stdout}")
+            # Chuyển chắc chắn sang thang xám (đen trắng)
+            with Image.open(png) as im:
+                im.convert("L").save(png)
             log(f"vẽ sơ đồ: {caption or digest}")
         w_px, h_px = png_size(png)
         natural_cm = w_px / SCALE / 96 * 2.54
@@ -308,13 +340,13 @@ def no_borders(table) -> None:
     tblpr.append(borders)
 
 
-def styled_run(p, text, size=BODY_PT, bold=False, italic=False):
+def styled_run(p, text, size=BODY_PT, bold=False, italic=False, color=RGBColor(0, 0, 0)):
     run = p.add_run(text)
     set_fonts(run)
     run.font.size = Pt(size)
     run.font.bold = bold
     run.font.italic = italic
-    run.font.color.rgb = RGBColor(0, 0, 0)
+    run.font.color.rgb = color
     return run
 
 
@@ -328,71 +360,224 @@ def new_elements(body, start: int) -> list:
     return list(body)[start:body_len(body)]
 
 
-def build_cover(doc, cover: dict, base: Path) -> list:
-    """Dựng trang bìa vào CUỐI tài liệu rồi trả về danh sách phần tử để chuyển lên đầu."""
+def generate_cover_border(path: Path) -> Path:
+    """Vẽ khung bìa A4 (300 DPI) giống mẫu Nhom11-65KTPM-EducationCertificate.pdf:
+    viền đôi xanh navy (#000080) dày + nét đen mảnh bên ngoài với nút vuông đan nhau ở 4 góc."""
+    W, H = 2480, 3508  # A4 @ 300 DPI
+    im = Image.new("RGBA", (W, H), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(im)
+
+    navy = (0, 0, 128, 255)
+    black = (0, 0, 0, 255)
+
+    # Vị trí tương ứng đo từ trang 1 Nhom11 (nhân 2 từ 150 DPI → 300 DPI)
+    x_outer = 100
+    y_outer = 100
+    bar_gap = 12       # khoảng trắng giữa nét đen mảnh và thanh xanh navy
+    bar_w = 22         # độ dày thanh xanh navy
+    line_w = 5         # độ dày nét đen mảnh
+
+    # 1. Khung chữ nhật xanh navy dày
+    bx0, by0 = x_outer + bar_gap, y_outer + bar_gap
+    bx1, by1 = W - bx0, H - by0
+    draw.rectangle([bx0, by0, bx1, by1], outline=navy, width=bar_w)
+
+    # 2. Nét đen mảnh chạy dọc 4 cạnh + nút góc vuông đan nhau (vẽ cho từng góc đối xứng)
+    # Tọa độ góc trên-trái (tính từ (x_outer, y_outer))
+    k_in = 48    # độ dài cạnh ô vuông góc
+    k_gap = 14   # khe hở trước nút góc
+    # Đường thẳng dọc 4 cạnh (chừa vùng nút góc)
+    draw.line([(x_outer + k_in + k_gap, y_outer), (W - (x_outer + k_in + k_gap), y_outer)], fill=black, width=line_w)
+    draw.line([(x_outer + k_in + k_gap, H - y_outer), (W - (x_outer + k_in + k_gap), H - y_outer)], fill=black, width=line_w)
+    draw.line([(x_outer, y_outer + k_in + k_gap), (x_outer, H - (y_outer + k_in + k_gap))], fill=black, width=line_w)
+    draw.line([(W - x_outer, y_outer + k_in + k_gap), (W - x_outer, H - (y_outer + k_in + k_gap))], fill=black, width=line_w)
+
+    def draw_corner(sx: int, sy: int) -> None:
+        # Biến đổi từ tọa độ cục bộ (0..k_in+k_gap) sang tọa độ trang tại góc (sx, sy) ∈ {-1, +1}
+        def pt(dx: float, dy: float) -> tuple[float, float]:
+            px = x_outer + dx if sx == 1 else W - x_outer - dx
+            py = y_outer + dy if sy == 1 else H - y_outer - dy
+            return (px, py)
+
+        # Ô vuông ngoài chồng lên thanh navy
+        sq = k_in
+        draw.line([pt(0, 0), pt(sq, 0)], fill=black, width=line_w)
+        draw.line([pt(0, 0), pt(0, sq)], fill=black, width=line_w)
+        draw.line([pt(sq, 0), pt(sq, sq + k_gap)], fill=black, width=line_w)
+        draw.line([pt(0, sq), pt(sq + k_gap, sq)], fill=black, width=line_w)
+        # Nối đường ngang trên và đường dọc trái vào ô góc
+        draw.line([pt(sq + k_gap, 0), pt(sq + k_gap, sq)], fill=black, width=line_w)
+        draw.line([pt(0, sq + k_gap), pt(sq, sq + k_gap)], fill=black, width=line_w)
+
+    for sx in (1, -1):
+        for sy in (1, -1):
+            draw_corner(sx, sy)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im.save(str(path), "PNG")
+    return path
+
+
+def attach_cover_border_to_header(section, border_png: Path) -> None:
+    """Đặt ảnh khung bìa toàn trang (behindDoc=1) vào header của riêng section trang bìa."""
+    header = section.header
+    header.is_linked_to_previous = False
+    p = header.paragraphs[0] if header.paragraphs else header.add_paragraph()
+    p.text = ""
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    run = p.add_run()
+    inline_shape = run.add_picture(str(border_png), width=Cm(21.0), height=Cm(29.7))
+    # Chuyển từ wp:inline → wp:anchor (cố định theo trang, nằm sau chữ)
+    inline = inline_shape._inline
+    extent = inline.extent
+    graphic = inline.graphic
+    cx, cy = extent.get("cx"), extent.get("cy")
+    anchor = parse_xml(
+        f'<wp:anchor {nsdecls("wp", "a")} distT="0" distB="0" distL="0" distR="0" '
+        f'simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1">'
+        f'<wp:simplePos x="0" y="0"/>'
+        f'<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+        f'<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+        f'<wp:extent cx="{cx}" cy="{cy}"/>'
+        f'<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+        f'<wp:wrapNone/>'
+        f'<wp:docPr id="9001" name="CoverBorder"/>'
+        f'<wp:cNvGraphicFramePr/>'
+        f'</wp:anchor>'
+    )
+    anchor.append(graphic)
+    parent = inline.getparent()
+    parent.replace(inline, anchor)
+
+
+def set_cell_widths(cell, width_cm: float) -> None:
+    tcpr = cell._tc.get_or_add_tcPr()
+    tcw = tcpr.find(qn("w:tcW"))
+    if tcw is None:
+        tcw = OxmlElement("w:tcW")
+        tcpr.append(tcw)
+    tcw.set(qn("w:w"), str(int(width_cm / 2.54 * 1440)))
+    tcw.set(qn("w:type"), "dxa")
+
+
+def build_cover(doc, cover: dict, base: Path, border_png: Path) -> list:
+    """Dựng trang bìa theo đúng bố cục mẫu Nhom11-65KTPM-EducationCertificate.pdf.
+    Tạo một section riêng ở đầu để khung bìa chỉ hiện trên trang 1 và không đánh số trang."""
     body = doc.element.body
     start = body_len(body)
     C = WD_ALIGN_PARAGRAPH.CENTER
+    L = WD_ALIGN_PARAGRAPH.LEFT
+    RED = RGBColor(0xFF, 0x00, 0x00)
 
-    def line(text, size=BODY_PT, bold=True, italic=False, before=0, after=0):
+    def line(text, size=16, bold=True, italic=False, before=0, after=0, line_sp=1.15, color=RGBColor(0, 0, 0)):
         p = doc.add_paragraph()
         p.alignment = C
         p.paragraph_format.space_before = Pt(before)
         p.paragraph_format.space_after = Pt(after)
         p.paragraph_format.first_line_indent = Cm(0)
-        styled_run(p, text, size, bold, italic)
+        p.paragraph_format.line_spacing = line_sp
+        styled_run(p, text, size, bold, italic, color=color)
         return p
 
-    top = cover.get("top", [])
-    if len(top) == 2:
-        t = doc.add_table(rows=1, cols=2)
-        no_borders(t)
-        t.alignment = WD_TABLE_ALIGNMENT.CENTER
-        for cell, text in zip(t.rows[0].cells, top):
-            p = cell.paragraphs[0]
-            p.alignment = C
-            styled_run(p, text, 12, True)
-    else:
-        for text in top:
-            line(text, 12)
-    line(cover.get("school", ""), 14, before=4)
-    line(cover.get("faculty", ""), 13)
-    line("―――――――――――", 11, bold=False)
+    # Header: Trường + Khoa (căn giữa, in đậm, đen, không có tên Bộ phía trên)
+    line(cover.get("school", ""), 16, bold=True, before=12, after=8)
+    line(cover.get("faculty", ""), 16, bold=True, before=0, after=18)
+
+    # Logo TLU ở giữa
     logo = cover.get("logo")
     if logo:
         p = doc.add_paragraph()
         p.alignment = C
-        p.paragraph_format.space_before = Pt(30)
-        p.paragraph_format.space_after = Pt(30)
-        p.add_run().add_picture(str((base / logo).resolve()), height=Cm(4.2))
+        p.paragraph_format.space_before = Pt(4)
+        p.paragraph_format.space_after = Pt(20)
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.add_run().add_picture(str((base / logo).resolve()), height=Cm(4.8))
+
+    # Loại báo cáo + Tên môn
     if cover.get("kind"):
-        line(cover["kind"], 16, before=6)
+        line(cover["kind"], 16, bold=True, before=4, after=8)
     if cover.get("course"):
-        line(cover["course"], 14, before=6, after=18)
-    line(cover.get("title", ""), 18, before=6, after=6)
+        line(cover["course"], 16, bold=True, before=0, after=36)
+
+    # Tên đề tài (in hoa, đậm, màu đỏ #FF0000)
+    if cover.get("title"):
+        line(cover["title"], 16, bold=True, before=0, after=8, line_sp=1.35, color=RED)
+
+    # Phụ đề ứng dụng (nhỏ gọn, nghiêng, đen) nếu có
     if cover.get("subtitle"):
-        line(cover["subtitle"], 14, bold=False, italic=True, after=24)
-    if cover.get("group"):
-        line(cover["group"], 15, before=6, after=12)
-    members = cover.get("members") or []
-    if members:
-        p = doc.add_paragraph()
-        p.paragraph_format.left_indent = Cm(3)
-        p.paragraph_format.space_after = Pt(4)
-        styled_run(p, cover.get("members_label", "Thành viên nhóm:"), BODY_PT, True)
-        t = doc.add_table(rows=0, cols=2)
-        no_borders(t)
-        t.alignment = WD_TABLE_ALIGNMENT.CENTER
-        for i, (name, sid) in enumerate(members, 1):
-            row = t.add_row().cells
-            styled_run(row[0].paragraphs[0], f"{i}. {name}")
-            styled_run(row[1].paragraphs[0], str(sid))
-            row[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            row[0].width, row[1].width = Cm(9.5), Cm(3.5)
+        line(cover["subtitle"], 13, bold=False, italic=True, before=2, after=0, line_sp=1.2)
+
+    # Khối thông tin Giảng viên / Nhóm / Thành viên (bảng 2 cột không viền)
+    spacer = doc.add_paragraph()
+    spacer.paragraph_format.space_before = Pt(0)
+    spacer.paragraph_format.space_after = Pt(48)
+
+    t = doc.add_table(rows=0, cols=2)
+    no_borders(t)
+    t.alignment = WD_TABLE_ALIGNMENT.CENTER
+    t.autofit = False
+
+    # Đặt tổng độ rộng bảng & cố định layout để LibreOffice / Word canh thẳng
+    tblpr = t._tbl.tblPr
+    tblw = tblpr.find(qn("w:tblW"))
+    if tblw is None:
+        tblw = OxmlElement("w:tblW")
+        tblpr.append(tblw)
+    tblw.set(qn("w:type"), "dxa")
+    tblw.set(qn("w:w"), str(int(14.5 / 2.54 * 1440)))
+    tbl_layout = OxmlElement("w:tblLayout")
+    tbl_layout.set(qn("w:type"), "fixed")
+    tblpr.append(tbl_layout)
+
+    # Tạo tblGrid chuẩn 2 cột (5.6cm + 8.9cm)
+    old_grid = t._tbl.find(qn("w:tblGrid"))
+    if old_grid is not None:
+        t._tbl.remove(old_grid)
+    grid = OxmlElement("w:tblGrid")
+    for w_cm in (5.6, 8.9):
+        gc = OxmlElement("w:gridCol")
+        gc.set(qn("w:w"), str(int(w_cm / 2.54 * 1440)))
+        grid.append(gc)
+    t._tbl.insert(1, grid)
+
+    def add_meta_row(label: str, value: str, after_pt: float = 8) -> None:
+        row = t.add_row().cells
+        set_cell_widths(row[0], 5.6)
+        set_cell_widths(row[1], 8.9)
+        p0 = row[0].paragraphs[0]
+        p0.alignment = L
+        p0.paragraph_format.first_line_indent = Cm(0)
+        p0.paragraph_format.space_before = Pt(0)
+        p0.paragraph_format.space_after = Pt(after_pt)
+        p0.paragraph_format.line_spacing = 1.25
+        if label:
+            styled_run(p0, label, 13.5, bold=True)
+        p1 = row[1].paragraphs[0]
+        p1.alignment = L
+        p1.paragraph_format.first_line_indent = Cm(0)
+        p1.paragraph_format.space_before = Pt(0)
+        p1.paragraph_format.space_after = Pt(after_pt)
+        p1.paragraph_format.line_spacing = 1.25
+        styled_run(p1, value, 13.5, bold=False)
+
     if cover.get("supervisor"):
-        line(cover["supervisor"], BODY_PT, bold=False, before=12)
-    p = line(cover.get("place_date", ""), BODY_PT, bold=False, italic=True, before=60)
-    p.add_run().add_break(WD_BREAK.PAGE)
+        add_meta_row(cover.get("supervisor_label", "Giảng viên phụ trách:"), cover["supervisor"], after_pt=10)
+    if cover.get("group"):
+        add_meta_row(cover.get("group_label", "Nhóm thực hiện:"), cover["group"], after_pt=10)
+    members = cover.get("members") or []
+    for idx, (name, sid) in enumerate(members):
+        lbl = cover.get("members_label", "Thành viên nhóm gồm:") if idx == 0 else ""
+        add_meta_row(lbl, f"{name} - {sid}", after_pt=6)
+
+    # Đẩy "Hà Nội, 2026" xuống gần đáy khung bìa
+    p_place = doc.add_paragraph()
+    p_place.alignment = C
+    p_place.paragraph_format.space_before = Pt(165)
+    p_place.paragraph_format.space_after = Pt(0)
+    p_place.paragraph_format.first_line_indent = Cm(0)
+    styled_run(p_place, cover.get("place_date", "Hà Nội, 2026"), 14, bold=True)
+
     return new_elements(body, start)
 
 
@@ -496,7 +681,51 @@ def fit_images(doc) -> None:
             shape.height = int(shape.height * ratio)
 
 
-def page_setup_and_numbers(doc) -> None:
+def page_setup_and_numbers(doc, has_cover: bool = False, border_png: Path | None = None) -> None:
+    if has_cover:
+        # Section 0: trang bìa (khung viền riêng, không số trang, lề cân đối 2 bên)
+        sec0 = doc.sections[0]
+        sec0.page_width, sec0.page_height = PAGE_W, PAGE_H
+        sec0.top_margin = Cm(2.2)
+        sec0.bottom_margin = Cm(2.0)
+        sec0.left_margin = Cm(2.0)
+        sec0.right_margin = Cm(2.0)
+        sec0.header_distance = Cm(0.5)
+        sec0.footer_distance = Cm(0.5)
+        sec0.different_first_page_header_footer = False
+        sec0.footer.is_linked_to_previous = False
+        if sec0.footer.paragraphs:
+            sec0.footer.paragraphs[0].text = ""
+        if border_png and border_png.exists():
+            attach_cover_border_to_header(sec0, border_png)
+
+        # Section 1+: nội dung chính (không khung viền, đánh số trang ở giữa chân trang)
+        for sec in doc.sections[1:]:
+            sec.page_width, sec.page_height = PAGE_W, PAGE_H
+            for k, v in MARGIN.items():
+                setattr(sec, f"{k}_margin", v)
+            sec.different_first_page_header_footer = False
+            sec.header.is_linked_to_previous = False
+            if sec.header.paragraphs:
+                sec.header.paragraphs[0].text = ""
+            sec.footer.is_linked_to_previous = False
+            footer = sec.footer
+            p = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+            p.text = ""
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            add_field(p, "PAGE", "2")
+            for r in p._p.iter(qn("w:r")):
+                rpr = OxmlElement("w:rPr")
+                fonts = OxmlElement("w:rFonts")
+                for a in ("w:ascii", "w:hAnsi", "w:cs"):
+                    fonts.set(qn(a), FONT)
+                sz = OxmlElement("w:sz")
+                sz.set(qn("w:val"), "24")
+                rpr.append(fonts)
+                rpr.append(sz)
+                r.insert(0, rpr)
+        return
+
     for sec in doc.sections:
         sec.page_width, sec.page_height = PAGE_W, PAGE_H
         for k, v in MARGIN.items():
@@ -531,16 +760,32 @@ def mark_update_fields(doc) -> None:
     settings.append(lang)
 
 
-def postprocess(docx_path: Path, meta: dict, base: Path) -> None:
+def postprocess(docx_path: Path, meta: dict, base: Path, build: Path) -> None:
     doc = Document(str(docx_path))
+    has_cover = bool(meta.get("cover"))
+    border_png = None
     toc = build_toc(doc, meta.get("toc_title", "MỤC LỤC"))
-    cover = build_cover(doc, meta.get("cover", {}), base) if meta.get("cover") else []
+    cover = []
+    if has_cover:
+        border_png = generate_cover_border(build / "cover-border.png")
+        cover = build_cover(doc, meta.get("cover", {}), base, border_png)
+        # Chèn ngắt section (sang trang mới) ngay sau phần tử cuối cùng của trang bìa
+        sec_p = doc.add_paragraph()
+        sec_p.paragraph_format.space_before = Pt(0)
+        sec_p.paragraph_format.space_after = Pt(0)
+        ppr = sec_p._p.get_or_add_pPr()
+        sect_pr = OxmlElement("w:sectPr")
+        stype = OxmlElement("w:type")
+        stype.set(qn("w:val"), "nextPage")
+        sect_pr.append(stype)
+        ppr.append(sect_pr)
+        cover.append(sec_p._p)
     move_to_front(doc, cover + toc)
     build_caption_lists(doc)
     format_tables(doc)
     space_after_tables(doc)
     fit_images(doc)
-    page_setup_and_numbers(doc)
+    page_setup_and_numbers(doc, has_cover=has_cover, border_png=border_png)
     mark_update_fields(doc)
     doc.save(str(docx_path))
 
@@ -684,7 +929,7 @@ def main() -> None:
     if r.stderr.strip():
         for line in r.stderr.strip().splitlines():
             log(f"pandoc: {line}")
-    postprocess(tmp_docx, meta, base)
+    postprocess(tmp_docx, meta, base, build)
     shutil.copyfile(tmp_docx, out)
     print(f"✔ {out}")
     if args.pdf:

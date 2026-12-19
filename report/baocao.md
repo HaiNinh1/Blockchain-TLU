@@ -3,23 +3,23 @@
 output: BaoCao_Blockchain-TLU.docx
 toc_title: MỤC LỤC
 cover:
-  top: ["BỘ GIÁO DỤC VÀ ĐÀO TẠO", "BỘ NÔNG NGHIỆP VÀ MÔI TRƯỜNG"]
   school: TRƯỜNG ĐẠI HỌC THỦY LỢI
   faculty: KHOA CÔNG NGHỆ THÔNG TIN
   logo: images/logo-tlu.png
   kind: BÁO CÁO BÀI TẬP LỚN
   course: "MÔN: CHUỖI KHỐI VÀ CÔNG NGHỆ SỔ CÁI PHÂN TÁN"
-  title: VIẾT CHƯƠNG TRÌNH TẠO BLOCKCHAIN MINI CÓ CƠ CHẾ VOTING ĐỒNG THUẬN
-  subtitle: "Ứng dụng: mạng thanh toán liên ngân hàng xuyên biên giới đa tiền tệ"
-  group: NHÓM 8
-  members_label: "Thành viên nhóm:"
+  title: "ĐỀ TÀI: VIẾT CHƯƠNG TRÌNH TẠO BLOCKCHAIN MINI CÓ CƠ CHẾ VOTING ĐỒNG THUẬN"
+  supervisor_label: "Giảng viên phụ trách:"
+  supervisor: "ThS. Trương Xuân Nam"
+  group_label: "Nhóm thực hiện:"
+  group: "Nhóm 8"
+  members_label: "Thành viên nhóm gồm:"
   members:
     - ["Nguyễn Hồng Phúc (Nhóm trưởng)", "2351170611"]
     - ["Nguyễn Hải Ninh", "2351170609"]
     - ["Nguyễn Hữu Quân", "2351170612"]
     - ["Trần Văn Hồng Quân", "2351170613"]
-  supervisor: "Giảng viên hướng dẫn: ThS. Trương Xuân Nam"
-  place_date: Hà Nội, tháng 12 năm 2026
+  place_date: Hà Nội, 2026
 ---
 
 # BẢNG PHÂN CÔNG NHIỆM VỤ
@@ -257,7 +257,7 @@ flowchart BT
   T4["H4 = SHA-256(T4)"] --> H34
   H12 --> R["txRoot = SHA-256(H12 ‖ H34)<br/>nằm trong header block"]
   H34 --> R
-  classDef proof fill:#fff7d6,stroke:#b7791f,stroke-width:2px
+  classDef proof fill:#d9d9d9,stroke:#000000,stroke-width:2px
   class T4,H12 proof
 ```
 
@@ -459,32 +459,7 @@ Table: Bảng 9. Yêu cầu phi chức năng và phương pháp kiểm chứng
 
 ## 3.4. Sơ đồ ca sử dụng
 
-```mermaid
-%% Hình 4. Sơ đồ ca sử dụng của hệ thống
-flowchart LR
-  CB(["NHTW"])
-  BK(["NHTM"])
-  VA(["Node validator"])
-  AU(["Kiểm toán"])
-  subgraph S["Mạng thanh toán liên ngân hàng"]
-    U1["Phát hành / thu hồi token"]
-    U2["Chuyển tiền xuyên biên giới"]
-    U3["Hoán đổi ngoại tệ PvP"]
-    U6["Tra cứu số dư, lệnh thanh toán,<br/>bằng chứng Merkle"]
-    U4["Đề xuất, biểu quyết quản trị"]
-    U5["Bỏ phiếu đồng thuận cho block"]
-    U7["Kiểm chứng toàn chuỗi"]
-  end
-  CB --> U1
-  CB --> U2
-  BK --> U2
-  BK --> U3
-  BK --> U6
-  VA --> U4
-  VA --> U5
-  AU --> U6
-  AU --> U7
-```
+![Hình 4. Sơ đồ ca sử dụng của hệ thống](images/use-case.png){width=15.5cm}
 
 NHTW và NHTM tương tác với chuỗi qua giao dịch đã ký; node validator tham gia hai ca sử dụng đặc thù của blockchain liên minh là bỏ phiếu đồng thuận và biểu quyết quản trị; đơn vị kiểm toán chỉ đọc và tự kiểm chứng, không có quyền ghi.
 
@@ -506,8 +481,8 @@ flowchart TB
   nsg <--> p2p
   nmy <--> p2p
   p2p -.->|"đồng bộ block"| aud["Node quan sát (đơn vị kiểm toán)<br/>tự kiểm chứng, không bỏ phiếu"]
-  classDef bank fill:#f6f8fb,stroke:#a7b4c6
-  classDef val fill:#e3ecf8,stroke:#4a6a96,stroke-width:2px
+  classDef bank fill:#f2f2f2,stroke:#555555
+  classDef val fill:#e6e6e6,stroke:#000000,stroke-width:2px
   class bvn,bth,bsg,bmy bank
   class nvn,nth,nsg,nmy val
 ```
@@ -1403,7 +1378,7 @@ Table: Bảng 37. Kiểm thử mạng và vận hành (tests/network.test.ts)
 
 # PHỤ LỤC B. PHÂN CÔNG CÔNG VIỆC CHI TIẾT
 
-## B.1. Nguyễn Hồng Phúc — Đồng thuận và chuỗi khối
+**B.1. Nguyễn Hồng Phúc — Đồng thuận và chuỗi khối**
 
 - `consensus/engine.ts`: bộ máy Tendermint đầy đủ theo Bảng 16 — tám quy tắc viết thành tám hàm có tên, khoá, đề xuất lại, thời gian chờ tăng dần, nhảy vòng, bộ đệm bản tin tương lai, gửi lại định kỳ, nhật ký khoá, không tạo block rỗng.
 - `consensus/vote.ts`, `consensus/proposal.ts`: phiếu và đề xuất có chữ ký; xác minh theo khoá đã đăng ký; đếm phiếu; kiểm tra bằng chứng chốt (cùng vòng, không trùng validator, đủ quorum); kiểm tra polRound và đúng leader.
@@ -1413,7 +1388,7 @@ Table: Bảng 37. Kiểm thử mạng và vận hành (tests/network.test.ts)
 - `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts`: lắp ráp node; đồng bộ theo trang; chữ ký node trên từng yêu cầu HTTP; hàng đợi giao dịch có thứ tự cho từng peer; mạng mô phỏng có thể làm rơi bản tin để kiểm thử.
 - Kiểm thử CS-01 đến CS-12 và CO-01 đến CO-12; kiểm thử đột biến cơ chế khoá; điều phối nhóm.
 
-## B.2. Nguyễn Hải Ninh — Sổ cái, nghiệp vụ và CLI
+**B.2. Nguyễn Hải Ninh — Sổ cái, nghiệp vụ và CLI**
 
 - `ledger/keys.ts`, `ledger/keystore.ts`: khoá Ed25519, ký và xác minh, địa chỉ từ khoá công khai; file ví mã hoá PBKDF2 + AES-256-GCM, file khoá quyền 0600.
 - `ledger/amount.ts`: số tiền số nguyên dạng chuỗi, cộng trừ bằng BigInt, đổi đơn vị hiển thị.
@@ -1423,7 +1398,7 @@ Table: Bảng 37. Kiểm thử mạng và vận hành (tests/network.test.ts)
 - `config/genesis.ts`, `cli/index.ts`: genesis của mạng mẫu 4 quốc gia; CLI đầy đủ, gồm cả lệnh `scenario` chạy trọn kịch bản trên mạng thật.
 - Kiểm thử LE-01 đến LE-30.
 
-## B.3. Nguyễn Hữu Quân — Cấu trúc dữ liệu nền
+**B.3. Nguyễn Hữu Quân — Cấu trúc dữ liệu nền**
 
 - `types.ts`: định nghĩa chung cho giao dịch, block, phiếu, đề xuất, genesis.
 - `core/hash.ts`, `core/merkle.ts`: JSON chuẩn hoá, SHA-256, cây Merkle và bằng chứng Merkle.
@@ -1431,7 +1406,7 @@ Table: Bảng 37. Kiểm thử mạng và vận hành (tests/network.test.ts)
 - `consensus/validatorSet.ts`: quorum, số lỗi chịu được, chọn leader, mã băm tập validator.
 - Kiểm thử ST-01 đến ST-04; sơ đồ cấu trúc dữ liệu trong báo cáo.
 
-## B.4. Trần Văn Hồng Quân — Vận hành và giao diện
+**B.4. Trần Văn Hồng Quân — Vận hành và giao diện**
 
 - `network/api.ts`: REST API, luồng sự kiện, token, giới hạn tần suất.
 - `config/config.ts`, `config/testnet.ts`, `main.ts`: cấu hình node, sinh mạng mới với khoá ngẫu nhiên, khởi động và dừng an toàn.
