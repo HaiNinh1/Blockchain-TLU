@@ -20,6 +20,7 @@ Bản `--pdf` đã cập nhật sẵn.
 |---|---|
 | `baocao.md` | Toàn bộ nội dung báo cáo |
 | `images/` | Logo, ảnh chụp giao diện |
+| `use-case.puml` | Nguồn PlantUML của sơ đồ ca sử dụng (Hình 4). Sửa xong chạy `java -jar plantuml.jar -charset UTF-8 -tpng -o images report/use-case.puml` (cần Java + Graphviz) |
 | `build/` | File trung gian: sơ đồ đã vẽ, `reference.docx` (kiểu chữ). Không commit, xoá thoải mái |
 
 ## Viết nội dung

@@ -461,7 +461,7 @@ Table: Bảng 9. Yêu cầu phi chức năng và phương pháp kiểm chứng
 
 ![Hình 4. Sơ đồ ca sử dụng của hệ thống](images/use-case.png){width=15.5cm}
 
-NHTW và NHTM tương tác với chuỗi qua giao dịch đã ký; node validator tham gia hai ca sử dụng đặc thù của blockchain liên minh là bỏ phiếu đồng thuận và biểu quyết quản trị; đơn vị kiểm toán chỉ đọc và tự kiểm chứng, không có quyền ghi.
+Sơ đồ gồm đủ sáu tác nhân của Bảng 7 và mười một ca sử dụng phủ các yêu cầu F1–F9. NHTW kế thừa mọi ca sử dụng của NHTM và có thêm quyền phát hành, thu hồi token. NHTM tương tác với chuỗi trực tiếp hoặc qua hệ thống lõi ngân hàng gọi REST API; mọi giao dịch ghi lên chuỗi đều bao gồm (include) bước ký giao dịch bằng ví ở phía người gửi. Node validator tham gia ba ca sử dụng đặc thù của blockchain liên minh: bỏ phiếu đồng thuận, đồng bộ block và biểu quyết quản trị (kết nạp thành viên, thêm đồng tiền, đóng băng/gỡ đóng băng tài khoản, thêm/bớt validator và node quan sát). Node quan sát của đơn vị kiểm toán chỉ đọc: đồng bộ block, tra cứu, theo dõi và tự kiểm chứng, không có quyền ghi. Người vận hành dựng mạng, khởi động/dừng node, theo dõi và chạy kiểm toán nhưng không có quyền nghiệp vụ trên chuỗi.
 
 ## 3.5. Kiến trúc tổng thể
 

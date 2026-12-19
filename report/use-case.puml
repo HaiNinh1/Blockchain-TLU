@@ -1,0 +1,70 @@
+@startuml use-case
+' Hình 4. Sơ đồ ca sử dụng của hệ thống — nguồn của report/images/use-case.png
+' Vẽ lại sau khi sửa (cần Java và Graphviz):
+'   java -jar plantuml.jar -charset UTF-8 -tpng -o images report/use-case.puml
+'
+' Quy ước: "--" là liên kết tác nhân – ca sử dụng; tác nhân bên phải dùng "---"
+' để nằm ngoài khung hệ thống (nếu không Graphviz sẽ đẩy chúng xuống dưới khung).
+left to right direction
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam dpi 150
+skinparam usecase {
+  BackgroundColor white
+  BorderColor black
+}
+
+' ── Tác nhân (khớp Bảng 7) ──
+actor "NHTW" as CB
+actor "NHTM" as BANK
+actor "Hệ thống lõi\nngân hàng" as CORE
+actor "Node validator" as VAL
+actor "Node quan sát\n(đơn vị kiểm toán)" as OBS
+actor "Người vận hành" as OPS
+
+' NHTW có mọi quyền của NHTM, thêm quyền phát hành / thu hồi
+CB -|> BANK
+
+rectangle "Mạng thanh toán liên ngân hàng" {
+  usecase "Phát hành / thu hồi token" as UC1
+  usecase "Chuyển tiền xuyên biên giới" as UC2
+  usecase "Hoán đổi ngoại tệ PvP\n(chào / chấp nhận / huỷ)" as UC3
+  usecase "Tra cứu số dư, lệnh thanh toán,\nbằng chứng Merkle" as UC5
+  usecase "Ký giao dịch bằng ví" as UC4
+  usecase "Đề xuất, biểu quyết quản trị" as UC6
+  usecase "Bỏ phiếu đồng thuận cho block" as UC7
+  usecase "Đồng bộ block" as UC8
+  usecase "Kiểm chứng toàn chuỗi" as UC9
+  usecase "Theo dõi mạng và\nquá trình bỏ phiếu" as UC10
+  usecase "Dựng mạng,\nkhởi động / dừng node" as UC11
+}
+
+' ── Nghiệp vụ (F1, F2, F3, F5) ──
+CB -- UC1
+BANK -- UC2
+BANK -- UC3
+BANK -- UC5
+CORE -- UC2
+CORE -- UC3
+CORE -- UC5
+
+' ── Mọi giao dịch ghi lên chuỗi đều phải ký (F8) ──
+UC1 ..> UC4 : <<include>>
+UC2 ..> UC4 : <<include>>
+UC3 ..> UC4 : <<include>>
+UC6 ..> UC4 : <<include>>
+
+' ── Đồng thuận, quản trị, kiểm toán, vận hành (F4, F6, F7, F9) ──
+UC6 --- VAL
+UC7 --- VAL
+UC8 --- VAL
+UC5 --- OBS
+UC8 --- OBS
+UC9 --- OBS
+UC10 --- OBS
+UC9 --- OPS
+UC10 --- OPS
+UC11 --- OPS
+@enduml
