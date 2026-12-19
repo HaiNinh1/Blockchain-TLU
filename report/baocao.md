@@ -104,7 +104,7 @@ Table: Bảng 1. Danh mục từ viết tắt và thuật ngữ
 
 ## 1.1. Bối cảnh và đặt vấn đề
 
-### 1.1.1. Thanh toán xuyên biên giới qua ngân hàng đại lý
+***1.1.1. Thanh toán xuyên biên giới qua ngân hàng đại lý***
 
 Khi một doanh nghiệp Việt Nam trả tiền hàng cho đối tác ở Thái Lan, tiền không đi thẳng từ ngân hàng Việt Nam sang ngân hàng Thái Lan. Hai ngân hàng thường không có quan hệ tài khoản trực tiếp với nhau, nên lệnh thanh toán phải đi qua một chuỗi **ngân hàng đại lý** (correspondent banking): ngân hàng Việt Nam mua USD, chuyển qua tài khoản **nostro** của mình tại một ngân hàng đại lý USD, ngân hàng đại lý chuyển tiếp cho ngân hàng đại lý của phía Thái Lan, rồi mới tới ngân hàng nhận và được đổi sang baht. Mỗi chặng là một sổ cái riêng, một lần đối soát và một khoản phí riêng.
 
@@ -127,7 +127,7 @@ flowchart LR
   A ~~~ B
 ```
 
-### 1.1.2. Khảo sát các giải pháp liên quan
+***1.1.2. Khảo sát các giải pháp liên quan***
 
 Nhóm khảo sát các hướng tiếp cận đã được thử nghiệm hoặc vận hành thực tế để xác định vị trí của đề tài:
 
@@ -136,7 +136,7 @@ Nhóm khảo sát các hướng tiếp cận đã được thử nghiệm hoặc
 - **Project Nexus** của BIS kết nối các hệ thống thanh toán nhanh nội địa với nhau mà không dùng blockchain \[17\]. Đây là đối trọng quan trọng: không phải bài toán thanh toán xuyên biên giới nào cũng cần sổ cái phân tán.
 - Các nền tảng blockchain liên minh như **Hyperledger Fabric** \[18\] hay **CometBFT** (hậu duệ của Tendermint Core) \[15\] cung cấp sẵn đồng thuận BFT. Đề tài không dùng các nền tảng này mà **tự cài đặt** thuật toán đồng thuận, vì yêu cầu của học phần là hiểu và hiện thực được cơ chế bỏ phiếu.
 
-### 1.1.3. Phát biểu bài toán
+***1.1.3. Phát biểu bài toán***
 
 Nếu các ngân hàng ở nhiều nước cùng ghi chép trên một sổ cái chung, câu hỏi đầu tiên là: **ai giữ sổ cái đó?** Giao cho NHTW của một nước thì các nước còn lại phải chấp nhận hạ tầng thanh toán của mình nằm trong tay nước khác. Giao cho một công ty trung gian thì lại quay về mô hình có một bên trung tâm phải tin tưởng tuyệt đối. Blockchain liên minh giải quyết đúng chỗ này: **mỗi NHTW vận hành một node** giữ bản sao đầy đủ của sổ cái, và một block chỉ được ghi khi **trên 2/3 số node cùng ký xác nhận**. Đây chính là cơ chế "voting đồng thuận" mà đề tài yêu cầu, được đặt vào một bài toán thực tế.
 
@@ -931,11 +931,11 @@ Mỗi tệp mã nguồn mở đầu bằng một khối chú thích ghi rõ thà
 
 Các đoạn mã dưới đây được trích nguyên văn từ mã nguồn (có lược bớt dòng ghi nhật ký) để minh hoạ cách các quyết định thiết kế ở Chương 3 được hiện thực.
 
-### 4.2.1. Sáu điều kiện để một block được chấp nhận
+***4.2.1. Sáu điều kiện để một block được chấp nhận***
 
 Hàm `check` trong `core/blockchain.ts` được dùng chung cho cả validator khi bỏ phiếu và node khi đồng bộ. Năm điều kiện đầu kiểm tra nội dung; điều kiện thứ sáu (bằng chứng đồng thuận) được kiểm tra trong `commitBlock`.
 
-```
+```ts
 // ① tự nhất quán: cấu trúc, mã băm, txRoot, không trùng giao dịch
 const structural = validateBlockStructure(block, this.chainId);
 if (structural) return { error: structural };
@@ -955,11 +955,11 @@ if (exec.state.stateRoot() !== h.stateRoot) return { error: 'stateRoot không kh
 const proofErr = verifyCommitProof(block.commitVotes, block.hash, h.height, this.vset, this.chainId);
 ```
 
-### 4.2.2. Bảng quy tắc đồng thuận và cơ chế khoá
+***4.2.2. Bảng quy tắc đồng thuận và cơ chế khoá***
 
 Hàm `applyRules` trong `consensus/engine.ts` thể hiện trực tiếp Bảng 16: tám quy tắc được thử theo thứ tự, quy tắc đầu tiên kích hoạt thì dừng để duyệt lại từ đầu.
 
-```
+```ts
 private applyRules(): boolean {
   if (this.tryCommitBlock()) return true;            // 1. đủ 2/3 precommit → chốt
   if (this.trySkipRound()) return true;              // 2. f+1 node ở vòng cao hơn → nhảy vòng
@@ -975,17 +975,17 @@ private applyRules(): boolean {
 
 Điều kiện khoá trong quy tắc 3 chỉ có một dòng nhưng là dòng quyết định tính an toàn của cả hệ thống:
 
-```
+```ts
 const lockAllowsVote = this.lockedRound === -1 || this.lockedBlock?.hash === proposal.blockHash;
 ```
 
 Trong quy tắc 6, khi đếm đủ quorum prevote cho block đề xuất, validator ghi lại `lockedBlock`, `lockedRound`, `validBlock`, `validRound` rồi gọi `saveLock()` để lưu xuống `consensus-lock.json` trước khi gửi precommit.
 
-### 4.2.3. Áp dụng giao dịch và hoán đổi PvP
+***4.2.3. Áp dụng giao dịch và hoán đổi PvP***
 
 Hàm `applyTransaction` trong `ledger/state.ts` gộp hai lớp kiểm tra, và chỉ tăng nonce khi giao dịch thực thi thành công:
 
-```
+```ts
 applyTransaction(tx: Transaction, ctx: TxContext): string | null {
   const invalid = validateTransaction(tx, this.chainId);   // lớp 1: tự thân
   if (invalid) return invalid;
@@ -1001,7 +1001,7 @@ applyTransaction(tx: Transaction, ctx: TxContext): string | null {
 
 Hàm `applySwapAccept` tách rõ phần **kiểm tra** và phần **ghi**: mọi điều kiện được kiểm tra trước, chỉ khi tất cả đều thoả mới ghi cả hai vế. Vế của bên chào không bị trừ lần nữa vì đã bị trừ từ lúc ký quỹ.
 
-```
+```ts
 // KIỂM TRA
 if (!offer) return 'Lệnh chào không tồn tại hoặc đã đóng';
 if (offer.counterparty !== tx.from) return 'Chỉ đối tác được chỉ định mới chấp nhận được';
@@ -1014,11 +1014,11 @@ this.credit(tx.from, give.currency, give.amount);
 this.offers.delete(offer.id);
 ```
 
-### 4.2.4. Biểu quyết quản trị
+***4.2.4. Biểu quyết quản trị***
 
 Hàm `recordApproval` chỉ đếm phiếu của **validator hiện tại**, và kiểm tra lại hành động trước khi thực thi:
 
-```
+```ts
 const currentIds = new Set(this.validators.map((validator) => validator.id));
 const votes = proposal.approvals.filter((id) => currentIds.has(id)).length;
 if (votes >= this.govQuorum()) {
@@ -1031,11 +1031,11 @@ if (votes >= this.govQuorum()) {
 }
 ```
 
-### 4.2.5. Mempool hai lớp
+***4.2.5. Mempool hai lớp***
 
 Hàm `add` trong `ledger/mempool.ts` từ chối sớm mọi giao dịch không thể vào block, nhờ chạy thử trên trạng thái chờ:
 
-```
+```ts
 if (this.queue.length >= this.opts.maxSize) return 'Hàng đợi đã đầy, thử lại sau';
 const invalid = validateTransaction(tx, this.deps.chainId);            // lớp 1
 if (invalid) return invalid;

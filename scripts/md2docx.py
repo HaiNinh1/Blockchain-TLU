@@ -263,12 +263,14 @@ def build_reference(path: Path) -> None:
     para_style(doc, "Heading 2", size=14, bold=True, italic=False, align=L, before=12, after=6, keep_next=True)
     para_style(doc, "Heading 3", size=13, bold=True, italic=True, align=L, before=10, after=4, keep_next=True)
     para_style(doc, "Heading 4", size=13, bold=False, italic=True, align=L, before=8, after=4, keep_next=True)
+    for toc_name in ("TOC 1", "TOC 2", "TOC 3"):
+        para_style(doc, toc_name, size=12, after=2, line=1.1, align=L)
     para_style(doc, "Title", size=18, bold=True, align=C)
     para_style(doc, "Image Caption", size=12, italic=True, bold=False, align=C, before=2, after=12)
     para_style(doc, "Table Caption", size=12, italic=True, bold=False, align=C, before=10, after=4, keep_next=True)
     para_style(doc, "Captioned Figure", align=C, before=6, after=0, keep_next=True)
     para_style(doc, "Figure", align=C, before=6, after=0, keep_next=True)
-    para_style(doc, "Source Code", size=10, align=L, line=1.0, after=0, font=MONO, color=None)
+    para_style(doc, "Source Code", size=8.5, align=L, line=1.15, after=0, font=MONO, color=None)
     try:
         vc = doc.styles["Verbatim Char"]
         set_fonts(vc, MONO)
@@ -518,24 +520,28 @@ def build_cover(doc, cover: dict, base: Path, border_png: Path) -> list:
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
     t.autofit = False
 
-    # Đặt tổng độ rộng bảng & cố định layout để LibreOffice / Word canh thẳng
+    # Đặt tổng độ rộng bảng & cố định layout để LibreOffice / Word canh thẳng (2 cột sát nhau)
+    c0_cm, c1_cm = 5.8, 11.0
+    total_cm = c0_cm + c1_cm
     tblpr = t._tbl.tblPr
     tblw = tblpr.find(qn("w:tblW"))
     if tblw is None:
         tblw = OxmlElement("w:tblW")
         tblpr.append(tblw)
     tblw.set(qn("w:type"), "dxa")
-    tblw.set(qn("w:w"), str(int(14.5 / 2.54 * 1440)))
-    tbl_layout = OxmlElement("w:tblLayout")
+    tblw.set(qn("w:w"), str(int(total_cm / 2.54 * 1440)))
+    tbl_layout = tblpr.find(qn("w:tblLayout"))
+    if tbl_layout is None:
+        tbl_layout = OxmlElement("w:tblLayout")
+        tblpr.append(tbl_layout)
     tbl_layout.set(qn("w:type"), "fixed")
-    tblpr.append(tbl_layout)
 
-    # Tạo tblGrid chuẩn 2 cột (5.6cm + 8.9cm)
+    # Tạo tblGrid chuẩn 2 cột sát nhau (5.5cm + 10.0cm)
     old_grid = t._tbl.find(qn("w:tblGrid"))
     if old_grid is not None:
         t._tbl.remove(old_grid)
     grid = OxmlElement("w:tblGrid")
-    for w_cm in (5.6, 8.9):
+    for w_cm in (c0_cm, c1_cm):
         gc = OxmlElement("w:gridCol")
         gc.set(qn("w:w"), str(int(w_cm / 2.54 * 1440)))
         grid.append(gc)
@@ -543,8 +549,8 @@ def build_cover(doc, cover: dict, base: Path, border_png: Path) -> list:
 
     def add_meta_row(label: str, value: str, after_pt: float = 8) -> None:
         row = t.add_row().cells
-        set_cell_widths(row[0], 5.6)
-        set_cell_widths(row[1], 8.9)
+        set_cell_widths(row[0], c0_cm)
+        set_cell_widths(row[1], c1_cm)
         p0 = row[0].paragraphs[0]
         p0.alignment = L
         p0.paragraph_format.first_line_indent = Cm(0)
@@ -552,14 +558,14 @@ def build_cover(doc, cover: dict, base: Path, border_png: Path) -> list:
         p0.paragraph_format.space_after = Pt(after_pt)
         p0.paragraph_format.line_spacing = 1.25
         if label:
-            styled_run(p0, label, 13.5, bold=True)
+            styled_run(p0, label, 14.5, bold=True)
         p1 = row[1].paragraphs[0]
         p1.alignment = L
         p1.paragraph_format.first_line_indent = Cm(0)
         p1.paragraph_format.space_before = Pt(0)
         p1.paragraph_format.space_after = Pt(after_pt)
         p1.paragraph_format.line_spacing = 1.25
-        styled_run(p1, value, 13.5, bold=False)
+        styled_run(p1, value, 14.5, bold=False)
 
     if cover.get("supervisor"):
         add_meta_row(cover.get("supervisor_label", "Giảng viên phụ trách:"), cover["supervisor"], after_pt=10)
@@ -586,7 +592,7 @@ def build_toc(doc, title: str) -> list:
     start = body_len(body)
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_after = Pt(12)
+    p.paragraph_format.space_after = Pt(4)
     styled_run(p, title, 15, True)
     p = doc.add_paragraph()
     add_field(p, r'TOC \o "1-3" \h \z \u', "Mở bằng Word và chọn Yes khi được hỏi cập nhật trường để hiện mục lục (hoặc chuột phải → Update Field).")
@@ -624,14 +630,46 @@ def format_tables(doc) -> None:
         style = t.style.name if t.style is not None else ""
         if style != "Table":
             continue
-        t.alignment = WD_TABLE_ALIGNMENT.CENTER
         tblpr = t._tbl.tblPr
+        # Bỏ qua bảng không viền (bảng thông tin trên trang bìa) để giữ nguyên cỡ chữ và độ rộng cột
+        bdrs = tblpr.find(qn("w:tblBorders"))
+        if bdrs is not None and any(e.get(qn("w:val")) == "nil" for e in bdrs):
+            continue
+        t.alignment = WD_TABLE_ALIGNMENT.CENTER
         w = tblpr.find(qn("w:tblW"))
         if w is None:
             w = OxmlElement("w:tblW")
             tblpr.append(w)
         w.set(qn("w:type"), "pct")
         w.set(qn("w:w"), "5000")
+
+        # Nếu là Bảng phân công nhiệm vụ (STT | Họ và tên | Mã sinh viên | Nhiệm vụ | Mức độ hoàn thành)
+        # thì đặt độ rộng cố định: thu nhỏ cột STT và đảm bảo MSSV nằm gọn 1 dòng
+        hdr_texts = [c.text.strip().lower() for c in t.rows[0].cells] if t.rows else []
+        if len(hdr_texts) == 5 and hdr_texts[0] == "stt" and "mã sinh viên" in hdr_texts[2]:
+            col_widths_cm = (1.25, 3.1, 2.65, 7.0, 2.0)  # tổng = 16.0 cm (TEXT_WIDTH_CM)
+            total_dxa = int(sum(col_widths_cm) / 2.54 * 1440)
+            w.set(qn("w:type"), "dxa")
+            w.set(qn("w:w"), str(total_dxa))
+            old_layout = tblpr.find(qn("w:tblLayout"))
+            if old_layout is not None:
+                tblpr.remove(old_layout)
+            tbl_layout = OxmlElement("w:tblLayout")
+            tbl_layout.set(qn("w:type"), "fixed")
+            tblpr.append(tbl_layout)
+            old_grid = t._tbl.find(qn("w:tblGrid"))
+            if old_grid is not None:
+                t._tbl.remove(old_grid)
+            grid = OxmlElement("w:tblGrid")
+            for w_cm in col_widths_cm:
+                gc = OxmlElement("w:gridCol")
+                gc.set(qn("w:w"), str(int(w_cm / 2.54 * 1440)))
+                grid.append(gc)
+            t._tbl.insert(1, grid)
+            for row in t.rows:
+                for cell, w_cm in zip(row.cells, col_widths_cm):
+                    set_cell_widths(cell, w_cm)
+
         for ri, row in enumerate(t.rows):
             header = ri == 0 and row._tr.trPr is not None and row._tr.trPr.find(qn("w:tblHeader")) is not None
             trpr = row._tr.get_or_add_trPr()
@@ -646,14 +684,14 @@ def format_tables(doc) -> None:
                     shd.set(qn("w:fill"), "E3E8EF")
                     tcpr.append(shd)
                 for p in cell.paragraphs:
-                    p.paragraph_format.space_before = Pt(2)
-                    p.paragraph_format.space_after = Pt(2)
-                    p.paragraph_format.line_spacing = 1.1
+                    p.paragraph_format.space_before = Pt(1.5)
+                    p.paragraph_format.space_after = Pt(1.5)
+                    p.paragraph_format.line_spacing = 1.08
                     p.paragraph_format.first_line_indent = Cm(0)
                     if p.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY or p.alignment is None:
                         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
                     for run in p.runs:
-                        run.font.size = Pt(11.5)
+                        run.font.size = Pt(11)
                         if header:
                             run.font.bold = True
 
@@ -748,6 +786,49 @@ def page_setup_and_numbers(doc, has_cover: bool = False, border_png: Path | None
             r.insert(0, rpr)
 
 
+def format_code_blocks(doc) -> None:
+    """Định dạng khối mã nguồn: nền xám nhẹ, viền mảnh, font monospace Consolas và giữ màu highlight."""
+    for p in doc.paragraphs:
+        st_name = p.style.name if p.style is not None else ""
+        if st_name != "Source Code":
+            continue
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.left_indent = Cm(0.2)
+        p.paragraph_format.right_indent = Cm(0.2)
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(0)
+        p.paragraph_format.line_spacing = 1.15
+        p.paragraph_format.keep_together = True
+
+        ppr = p._p.get_or_add_pPr()
+        old_shd = ppr.find(qn("w:shd"))
+        if old_shd is not None:
+            ppr.remove(old_shd)
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:color"), "auto")
+        shd.set(qn("w:fill"), "F3F4F6")
+        ppr.append(shd)
+
+        old_bdr = ppr.find(qn("w:pBdr"))
+        if old_bdr is not None:
+            ppr.remove(old_bdr)
+        pbdr = OxmlElement("w:pBdr")
+        for edge in ("top", "left", "bottom", "right"):
+            e = OxmlElement(f"w:{edge}")
+            e.set(qn("w:val"), "single")
+            e.set(qn("w:sz"), "4")
+            e.set(qn("w:space"), "5")
+            e.set(qn("w:color"), "D0D7DE")
+            pbdr.append(e)
+        ppr.append(pbdr)
+
+        for run in p.runs:
+            set_fonts(run, MONO)
+            run.font.size = Pt(8.5)
+
+
 def mark_update_fields(doc) -> None:
     settings = doc.settings.element
     el = settings.find(qn("w:updateFields"))
@@ -784,6 +865,7 @@ def postprocess(docx_path: Path, meta: dict, base: Path, build: Path) -> None:
     build_caption_lists(doc)
     format_tables(doc)
     space_after_tables(doc)
+    format_code_blocks(doc)
     fit_images(doc)
     page_setup_and_numbers(doc, has_cover=has_cover, border_png=border_png)
     mark_update_fields(doc)
@@ -921,7 +1003,7 @@ def main() -> None:
     tmp_docx = build / "pandoc.docx"
     cmd = [
         "pandoc", str(processed), "-f", "markdown+pipe_tables+grid_tables+table_captions+implicit_figures-auto_identifiers+auto_identifiers",
-        "-t", "docx", "--reference-doc", str(ref), "--resource-path", str(base), "--no-highlight", "-o", str(tmp_docx),
+        "-t", "docx", "--reference-doc", str(ref), "--resource-path", str(base), "--highlight-style=pygments", "-o", str(tmp_docx),
     ]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
