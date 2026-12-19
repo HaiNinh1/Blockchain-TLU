@@ -800,7 +800,43 @@ Sau mỗi block, mempool bỏ các giao dịch đã vào block, dựng lại tr�
 
 **Đồng bộ.** Định kỳ 3 giây (hoặc ngay khi thấy bản tin của chiều cao cao hơn), node hỏi chiều cao của các peer. Thấy mình tụt hậu thì tải block theo từng trang tối đa 100 block. Mỗi block tải về đi qua **đúng hàm chốt block như khi tự bỏ phiếu** (`commitBlock`), tức phải có đủ ≥ 2/3 chữ ký precommit hợp lệ. Peer gửi block giả thì bị bỏ qua và node hỏi peer khác. Nhờ vậy node không cần tin bất kỳ peer nào.
 
-## 3.11. Thiết kế REST API
+## 3.11. Thiết kế chức năng kiểm toán toàn chuỗi
+
+Kiểm toán trả lời câu hỏi: *dữ liệu đang nằm trên đĩa của node này có đúng là chuỗi mà liên minh đã đồng thuận không?* Mỗi node quan sát (và mọi node khác) tự trả lời được câu hỏi đó mà không cần tin bất kỳ ai, chỉ cần tệp `genesis.json` chung. Chức năng được cài trong hàm `verifyChain` (`core/blockchain.ts`), gọi qua `GET /verify`, lệnh `cli verify` hoặc trang Kiểm toán trên giao diện web.
+
+**Nguyên tắc.** Kiểm toán **không tin dữ liệu đang có trong bộ nhớ** và cũng không tin ảnh chụp sổ cái đã lưu. Nó dựng lại sổ cái từ đầu bằng `genesis.json`, rồi đọc lại từng block từ SQLite và phát lại toàn bộ giao dịch, giống như một node mới tham gia mạng.
+
+**Các bước.**
+
+1. Dựng trạng thái ban đầu và tập validator từ `genesis.json`; so mã băm block 0 trên đĩa với mã băm tính từ genesis. Khác nhau nghĩa là genesis đã bị thay.
+2. Đọc block theo từng trang 200 block, để chuỗi dài không làm tràn bộ nhớ. Với mỗi block, kiểm tra lần lượt:
+   - cấu trúc tự nhất quán: đúng chainId, mã băm block khớp header, txRoot khớp danh sách giao dịch, không có giao dịch trùng;
+   - liên kết: `prevHash` bằng mã băm block trước, timestamp tăng dần;
+   - quyền tạo block: `validatorsHash` khớp tập validator **tại thời điểm đó** (tập này có thể đã đổi qua biểu quyết quản trị), người đề xuất thuộc tập validator và chữ ký của người đề xuất hợp lệ;
+   - bằng chứng đồng thuận: có ≥ 2/3 phiếu precommit hợp lệ cho đúng block này;
+   - kết quả thực thi: áp dụng lại mọi giao dịch lên trạng thái đang dựng, stateRoot thu được phải bằng stateRoot ghi trong header.
+3. Block hợp lệ thì trạng thái và tập validator được cập nhật để kiểm tra block kế tiếp. Gặp lỗi đầu tiên thì dừng ngay.
+
+**Kết quả** gồm ba trường: `valid` (hợp lệ hay không), `checkedBlocks` (số block đã qua kiểm tra) và `error` dạng "Block #k: lý do", chỉ ra **block đầu tiên** bị sai cùng loại sai phạm. Ví dụ, sửa một số tiền trong block 1 làm mã băm giao dịch không còn khớp nội dung, nên kiểm toán báo đúng block 1 (Mục 5.4).
+
+**Quan hệ với các cơ chế khác.** Khi khởi động, node chỉ so stateRoot của ảnh chụp với block mới nhất (Mục 3.6.5), nhanh nhưng không phát hiện được block cũ bị sửa. Kiểm toán chậm hơn (tỉ lệ với độ dài chuỗi) nhưng kiểm được toàn bộ lịch sử. Vì mỗi node kiểm toán bản sao của chính mình, chạy kiểm toán trên nhiều node cho phép khoanh vùng: node nào báo lỗi thì dữ liệu của node đó hỏng, và có thể xoá dữ liệu để đồng bộ lại từ các peer (Mục 3.10). Kiểm toán chỉ đọc nên không ảnh hưởng đến đồng thuận đang chạy.
+
+## 3.12. Thiết kế chức năng theo dõi mạng thời gian thực
+
+Chức năng này giúp người vận hành và đơn vị giám sát thấy mạng có khoẻ không và từng validator đang bỏ phiếu ra sao (yêu cầu F7). Mọi đường dẫn theo dõi đều **chỉ đọc**, không ảnh hưởng đến bộ máy đồng thuận. Dữ liệu được cung cấp theo hai cách: **hỏi định kỳ** (polling) cho trạng thái thay đổi liên tục, và **đẩy sự kiện** cho những thay đổi rời rạc.
+
+**Dữ liệu theo dõi.**
+
+- `GET /status`: trạng thái của chính node (mã node, vai trò, chiều cao, mã băm block mới nhất, số giao dịch đang chờ).
+- `GET /network`: node **hỏi hộ** mọi peer rồi trả về một danh sách gồm mỗi node: có trực tuyến không, chiều cao, mã băm block mới nhất. Giao diện chỉ cần kết nối tới một node vẫn thấy được toàn mạng. Một node có chiều cao thấp hơn hẳn là đang tụt hậu hoặc mất kết nối.
+- `GET /consensus`: ảnh chụp bộ máy đồng thuận của node: chiều cao, vòng, bước hiện tại (propose/prevote/precommit), leader của vòng, quorum và số lỗi chịu được, vòng và block đang khoá, đề xuất đang xét, **danh sách prevote và precommit của từng validator** trong vòng hiện tại (bỏ cho block nào hay NIL), thống kê tích luỹ (số block đã chốt, số lần đổi vòng, số phiếu nhận, số bản tin bị từ chối, số lần phát hiện ký đôi) và 40 sự kiện đồng thuận gần nhất.
+- `GET /events`: luồng Server-Sent Events. Khi kết nối, node gửi sự kiện `hello` kèm chiều cao hiện tại; mỗi lần chốt block, node đẩy sự kiện `block` gồm tóm tắt block và danh sách giao dịch (mã băm, loại, người gửi); cứ 15 giây gửi một dòng chú thích rỗng để proxy không cắt kết nối.
+
+**Cách giao diện sử dụng.** Trang Tổng quan của giao diện web mở một kết nối `/events` và làm mới dữ liệu ngay khi có block mới. Vì trạng thái bỏ phiếu thay đổi cả *giữa* hai block, trang hỏi thêm `/network` và `/consensus` mỗi 1,5 giây, nhưng chỉ khi đang mở tab Tổng quan và cửa sổ đang hiển thị. Lệnh `cli watch` hỏi `/network`, `/consensus` và 6 block mới nhất mỗi giây rồi vẽ lại cả màn hình; `cli consensus` in nhật ký đồng thuận một lần.
+
+**Lựa chọn thiết kế.** Server-Sent Events được chọn thay cho WebSocket vì luồng dữ liệu chỉ một chiều (node → người xem), chạy trên HTTP thường, trình duyệt tự kết nối lại khi mất mạng, và không cần thêm thư viện. Do `EventSource` của trình duyệt không gửi được header, khi node bật xác thực thì token được truyền qua tham số `?token=` trên địa chỉ.
+
+## 3.13. Thiết kế REST API
 
 Table: Bảng 18. Các nhóm đường dẫn của REST API
 
@@ -821,7 +857,7 @@ Table: Bảng 18. Các nhóm đường dẫn của REST API
 
 API có thể bật xác thực bằng token (`Authorization: Bearer …`). Đường dẫn trình diễn `POST /demo/tamper/:height` chỉ tồn tại khi cấu hình bật `api.enableDemo`. Quy ước định dạng phản hồi được nêu ở Phụ lục C.
 
-## 3.12. Luồng nghiệp vụ chính: hành trình của một lệnh thanh toán
+## 3.14. Luồng nghiệp vụ chính: hành trình của một lệnh thanh toán
 
 ```mermaid
 %% Hình 12. Hành trình của một lệnh chuyển tiền từ hệ thống lõi tới khi được chốt
@@ -843,7 +879,7 @@ sequenceDiagram
 
 Tóm tắt theo mã nguồn: (1) CLI hoặc ví trên web ký giao dịch tại máy người dùng; (2) `network/api.ts` nhận qua `POST /tx`; (3) `ledger/mempool.ts` kiểm tra hai lớp; (4) `network/p2p.ts` lan truyền; (5) `consensus/engine.ts` của leader dựng và đề xuất block; (6) các validator bỏ phiếu hai vòng; (7) `core/blockchain.ts` kiểm tra sáu điều kiện và bằng chứng đồng thuận rồi ghi SQLite; (8) `ledger/state.ts` cập nhật số dư và chỉ mục paymentId.
 
-## 3.13. Phân tích an toàn
+## 3.15. Phân tích an toàn
 
 Table: Bảng 19. Các tình huống tấn công hoặc sự cố và cơ chế xử lý
 
