@@ -31,8 +31,6 @@ cover:
 | 3 | Nguyễn Hữu Quân | 2351170612 | Cấu trúc dữ liệu nền: kiểu dữ liệu dùng chung, JSON chuẩn hoá và SHA-256, cây Merkle và bằng chứng Merkle, định dạng block và block genesis, công thức tập validator (quorum, leader); 4 kiểm thử cấu trúc dữ liệu; sơ đồ dữ liệu trong báo cáo. | 100% |
 | 4 | Trần Văn Hồng Quân | 2351170613 | Vận hành và giao diện: REST API có token và giới hạn tần suất, luồng sự kiện thời gian thực, cấu hình node, sinh mạng mới, khởi động/dừng node, demo tường thuật, giao diện web chín trang có ví ký trong trình duyệt, Docker và script vận hành; 8 kiểm thử mạng HTTP thật; tổng hợp báo cáo. | 100% |
 
-Báo cáo do cả nhóm cùng viết: mỗi thành viên viết phần phân tích, thiết kế và kiểm thử ứng với phần mã nguồn mình phụ trách; nhóm trưởng rà soát và thống nhất toàn văn. Chi tiết từng file và từng ca kiểm thử của mỗi người được liệt kê ở Mục 6.4 và Phụ lục B.
-
 # LỜI MỞ ĐẦU
 
 Thanh toán xuyên biên giới giữa các ngân hàng hiện nay vẫn phải đi qua một chuỗi ngân hàng đại lý, mỗi chặng là một sổ cái riêng, một lần đối soát và một khoản phí riêng. Các tổ chức quốc tế như Ủy ban Thanh toán và Hạ tầng Thị trường (CPMI) của Ngân hàng Thanh toán Quốc tế (BIS) đã chỉ ra bốn vấn đề lớn của mô hình này: chi phí cao, tốc độ chậm, khả năng tiếp cận hạn chế và thiếu minh bạch. Nhiều ngân hàng trung ương đã thử nghiệm giải pháp dùng một sổ cái chung do nhiều quốc gia cùng vận hành, trong đó công nghệ chuỗi khối (blockchain) liên minh đóng vai trò hạ tầng ghi sổ.
@@ -203,7 +201,7 @@ Nhóm kết hợp nghiên cứu tài liệu, phân tích thiết kế, phát tri
 2. **Phân tích yêu cầu:** xác định các bên tham gia, quyền hạn, yêu cầu chức năng và phi chức năng có tiêu chí kiểm chứng (Chương 3).
 3. **Thiết kế:** chia hệ thống thành năm tầng (sổ cái, lõi chuỗi, đồng thuận, mạng, giao diện); khoá định dạng dữ liệu dùng chung trong `src/types.ts` trước khi cài đặt.
 4. **Phát triển lặp theo mô-đun:** mỗi thành viên sở hữu một nhóm file cùng bộ kiểm thử tương ứng; mỗi thay đổi phải qua `npm run typecheck` và `npm test` trước khi đẩy lên Git.
-5. **Kiểm thử nhiều lớp:** kiểm thử đơn vị, kiểm thử mô phỏng mạng có khả năng làm rơi bản tin theo luật, kiểm thử tích hợp trên mạng HTTP thật 5 node, kiểm thử đột biến cho cơ chế khoá, chạy thật bằng nhiều tiến trình và Docker.
+5. **Kiểm thử nhiều lớp:** kiểm thử đơn vị, kiểm thử mô phỏng mạng có khả năng giả lập mất bản tin theo kịch bản, kiểm thử tích hợp trên mạng HTTP thật 5 node, kiểm thử đột biến cho cơ chế khoá, chạy thật bằng nhiều tiến trình và Docker.
 6. **Đánh giá:** đối chiếu kết quả với các câu hỏi nghiên cứu RQ1–RQ4 và nêu rõ giới hạn.
 
 ## 1.5. Đóng góp và cấu trúc báo cáo
@@ -269,7 +267,7 @@ Ngoài việc phát hiện sửa đổi, cây Merkle cho phép tạo **bằng ch
 
 **Ed25519** \[5\] là thuật toán chữ ký số trên đường cong Edwards, khoá 32 byte, chữ ký 64 byte, ký và xác minh rất nhanh. Mỗi tổ chức có một cặp khoá: khoá bí mật dùng để ký, khoá công khai dùng để xác minh. Địa chỉ tài khoản là `0x` ghép với 20 byte đầu của SHA-256(khoá công khai); ai cũng tự tính lại được địa chỉ từ khoá công khai để kiểm tra người gửi có đúng là chủ địa chỉ đó không.
 
-Trong hệ thống, Ed25519 được dùng ở năm nơi: tổ chức ký giao dịch; leader ký đề xuất block; leader ký lên block; validator ký từng phiếu bầu; node ký từng yêu cầu HTTP gửi cho node khác.
+Trong hệ thống, Ed25519 được dùng ở năm nơi: tổ chức ký giao dịch; leader ký đề xuất block; leader ký xác nhận block; validator ký từng phiếu bầu; node ký từng yêu cầu HTTP gửi cho node khác.
 
 Một chữ ký đúng vẫn có thể bị **phát lại** (replay): kẻ xấu bắt được giao dịch hợp lệ rồi gửi lại lần nữa, hoặc gửi sang một mạng khác dùng cùng khoá. Hệ thống chặn cả hai: mỗi tài khoản có **nonce** tăng dần (giao dịch nonce cũ bị từ chối), và **mã mạng (chainId)** nằm trong dữ liệu được ký của mọi giao dịch, phiếu bầu và đề xuất, nên chữ ký của mạng thử nghiệm không dùng được trên mạng thật.
 
@@ -296,10 +294,10 @@ Table: Bảng 4. Số node lỗi chịu được và quorum theo số validator
 
 Fischer, Lynch và Paterson \[9\] chứng minh rằng trong mạng **hoàn toàn bất đồng bộ** (bản tin có thể trễ tuỳ ý), không thuật toán tất định nào vừa luôn an toàn vừa luôn kết thúc, dù chỉ một node có thể hỏng. Dwork, Lynch và Stockmeyer \[8\] đưa ra mô hình **đồng bộ một phần**: mạng có thể hỗn loạn trong một thời gian, nhưng sau một thời điểm không biết trước (GST) thì bản tin tới nơi trong thời gian giới hạn.
 
-Thuật toán của hệ thống được thiết kế theo mô hình này:
+Thuật toán Tendermint \[4\] mà hệ thống lựa chọn và cài đặt được xây dựng dựa trên mô hình này:
 
-- **An toàn (safety) luôn đúng**, bất kể mạng trễ thế nào: không bao giờ có hai block khác nhau ở cùng chiều cao.
-- **Sống (liveness) đúng khi mạng ổn định trở lại**: khi đủ quorum node liên lạc được với nhau, mạng sẽ tiếp tục chốt block.
+- **Tính an toàn (safety) luôn được bảo đảm**, bất kể mạng trễ thế nào: không bao giờ có hai block khác nhau ở cùng chiều cao.
+- **Tính sống (liveness) được bảo đảm khi mạng ổn định trở lại**: khi đủ số node đạt quorum liên lạc được với nhau, mạng sẽ tiếp tục chốt block.
 
 Khi phải chọn giữa hai tính chất, hệ thống luôn **ưu tiên an toàn**: nếu chỉ còn 2/4 node hoạt động, mạng dừng lại chứ không tạo block thiếu đồng thuận. Với hệ thống thanh toán, dừng vài phút còn tốt hơn nhiều so với ghi sai một khoản tiền.
 
@@ -392,7 +390,7 @@ Table: Bảng 5. Công nghệ và thư viện sử dụng
 | Quản lý mã nguồn | Git, GitHub | Mỗi thành viên commit phần mình phụ trách, lịch sử rõ ràng |
 | Báo cáo | Markdown → DOCX bằng pandoc + python-docx; sơ đồ Mermaid | Báo cáo được quản lý như mã nguồn, dễ sửa và so sánh phiên bản |
 
-Hệ thống chỉ có **một thư viện chạy ngoài** là Express; toàn bộ phần mật mã, lưu trữ, đồng thuận và sổ cái được nhóm tự viết trên thư viện chuẩn của Node.js. Điều này giúp mọi chi tiết của blockchain đều nằm trong mã nguồn của nhóm và có thể giải thích được.
+Hệ thống chỉ có **một thư viện bên ngoài duy nhất** là Express; toàn bộ phần mật mã, lưu trữ, đồng thuận và sổ cái được nhóm tự viết trên thư viện chuẩn của Node.js. Điều này giúp mọi chi tiết của blockchain đều nằm trong mã nguồn của nhóm và có thể giải thích được.
 
 ## 2.9. So sánh phương án và lựa chọn giải pháp
 
@@ -823,7 +821,7 @@ Sau mỗi block, mempool bỏ các giao dịch đã vào block, dựng lại tr�
 
 **Ba loại bản tin** đi qua `POST /p2p/message`: `proposal` (đề xuất), `vote` (phiếu), `tx` (giao dịch lan truyền). Đề xuất và phiếu được gửi song song cho mọi peer. Giao dịch được gửi qua **hàng đợi tuần tự riêng cho từng peer** để giữ đúng thứ tự nonce: nếu gửi song song, các yêu cầu HTTP có thể tới sai thứ tự và peer từ chối giao dịch nonce sau. Lỗi này nhóm phát hiện khi đo hiệu năng (Mục 5.5). Ngoài ra, node lan truyền lại các giao dịch còn trong mempool mỗi 5 giây để bù cho bản tin bị mất.
 
-**Xác thực.** Mọi yêu cầu tới `/p2p/*` phải kèm ba header: mã node, thời điểm, và chữ ký Ed25519 của node lên (phương thức, đường dẫn, thời điểm, SHA-256 của nội dung). Node nhận tra khoá công khai của người gửi trong danh sách validator/node quan sát trên sổ cái. Chữ ký sai, node lạ, hoặc thời điểm lệch quá 60 giây (chống phát lại yêu cầu cũ) đều bị trả 401.
+**Xác thực.** Mọi yêu cầu tới `/p2p/*` phải kèm ba header: mã node, thời điểm, và chữ ký Ed25519 cho chuỗi dữ liệu gồm phương thức, đường dẫn, thời điểm, SHA-256 của nội dung. Node nhận tra khoá công khai của người gửi trong danh sách validator/node quan sát trên sổ cái. Chữ ký sai, node lạ, hoặc thời điểm lệch quá 60 giây (chống phát lại yêu cầu cũ) đều bị trả 401.
 
 **Đồng bộ.** Định kỳ 3 giây (hoặc ngay khi thấy bản tin của chiều cao cao hơn), node hỏi chiều cao của các peer. Thấy mình tụt hậu thì tải block theo từng trang tối đa 100 block. Mỗi block tải về đi qua **đúng hàm chốt block như khi tự bỏ phiếu** (`commitBlock`), tức phải có đủ ≥ 2/3 chữ ký precommit hợp lệ. Peer gửi block giả thì bị bỏ qua và node hỏi peer khác. Nhờ vậy node không cần tin bất kỳ peer nào.
 
@@ -1118,7 +1116,7 @@ Table: Bảng 24. Ba lớp kiểm thử
 | Lớp | Phạm vi | Môi trường | Loại lỗi nhắm tới |
 |----|----|----|----|
 | Kiểm thử đơn vị | Sổ cái, cấu trúc dữ liệu, phiếu, đề xuất, bộ ký, điều kiện block, lưu trữ | Trong bộ nhớ hoặc SQLite tạm | Sai quy tắc nghiệp vụ, sai định dạng, sai chữ ký, mất dữ liệu |
-| Kiểm thử mô phỏng mạng | Bộ máy đồng thuận 4 node | Mạng mô phỏng trong bộ nhớ, **làm rơi bản tin theo luật**, tắt/bật node, chặn đồng bộ | Phân nhánh, kẹt mạng, xử lý leader lỗi, thứ tự nonce |
+| Kiểm thử mô phỏng mạng | Bộ máy đồng thuận 4 node | Mạng mô phỏng trong bộ nhớ, **giả lập mất bản tin theo kịch bản**, tắt/bật node, chặn đồng bộ | Phân nhánh, kẹt mạng, xử lý leader lỗi, thứ tự nonce |
 | Kiểm thử tích hợp | 5 node HTTP thật với SQLite | Tiến trình kiểm thử mở 5 cổng HTTP thật | Lỗi xác thực P2P, API, khởi động lại và đồng bộ, sinh cấu hình |
 
 Mạng mô phỏng cho phép dựng chính xác những tình huống hiếm gặp ngoài thực tế, ví dụ: "làm rơi mọi phiếu precommit vòng 0 của sg". Bên cạnh kiểm thử tự động, nhóm còn thực hiện kiểm thử đột biến (Mục 5.3) và chạy thật trên nhiều tiến trình, Docker (Mục 5.4). Danh sách đầy đủ 66 ca kiểm thử kèm kết quả kỳ vọng nằm ở Phụ lục A.
@@ -1256,30 +1254,7 @@ Table: Bảng 32. Rủi ro triển khai và biện pháp kiểm soát
 | Sai lệch đồng hồ giữa các node | Block bị bầu NIL, chậm chốt | Giới hạn lệch 15 giây cho block, 60 giây cho yêu cầu P2P; đồng bộ NTP |
 | Thay đổi định dạng dữ liệu giữa các thành viên | Các mô-đun không tương thích | Khoá kiểu dữ liệu trong `src/types.ts`; chạy typecheck và toàn bộ kiểm thử trước khi đẩy mã |
 
-## 6.4. Phân công, phối hợp và quy trình làm việc
-
-Hai phần cốt lõi của đề tài là **đồng thuận** (đúng yêu cầu "cơ chế voting đồng thuận") và **sổ cái nghiệp vụ** (quy tắc thanh toán liên ngân hàng). Hai phần này do nhóm trưởng và Nguyễn Hải Ninh đảm nhận. Hai thành viên còn lại phụ trách các phần nền tảng và vận hành bao quanh. Mỗi thành viên chịu trách nhiệm trọn vẹn một nhóm file và bộ kiểm thử tương ứng.
-
-Table: Bảng 33. Phân công trách nhiệm và sản phẩm bàn giao
-
-| Thành viên | Phụ trách chính | File phụ trách | Kiểm thử |
-|----|------|---------|:-:|
-| **Nguyễn Hồng Phúc** (Nhóm trưởng) | Đồng thuận Tendermint và chuỗi khối: bộ máy đồng thuận có khoá, phiếu, đề xuất, bộ ký chống ký đôi; kiểm tra và chốt block, lưu trữ SQLite, kiểm toán; lắp ráp node, đồng bộ, P2P có xác thực | consensus/engine.ts, vote.ts, proposal.ts, signer.ts; core/blockchain.ts, storage.ts; network/node.ts, p2p.ts, auth.ts, local.ts | 24 |
-| **Nguyễn Hải Ninh** | Sổ cái nghiệp vụ: khoá, ví mã hoá, số tiền, giao dịch, phát hành, chuyển tiền, PvP, quản trị, mempool; genesis; CLI | ledger/\*, config/genesis.ts, cli/index.ts | 30 |
-| **Nguyễn Hữu Quân** | Cấu trúc dữ liệu nền: kiểu dữ liệu, JSON chuẩn hoá và SHA-256, cây Merkle, định dạng block, công thức tập validator | types.ts, core/hash.ts, merkle.ts, block.ts, consensus/validatorSet.ts | 4 |
-| **Trần Văn Hồng Quân** | Vận hành và giao diện: REST API, cấu hình node, sinh mạng mới, khởi động node, demo, giao diện web, Docker, script | network/api.ts, config/config.ts, testnet.ts, main.ts, demo.ts, web/\*, Dockerfile, scripts/ | 8 |
-
-**Quy trình phối hợp:**
-
-- Kiểu dữ liệu dùng chung (`src/types.ts`) được thống nhất trước; thay đổi kiểu phải báo cho cả nhóm vì ảnh hưởng mọi tầng.
-- Mỗi người tự commit bằng tài khoản của mình khi sửa file mình phụ trách; lời commit ghi rõ phần, ví dụ `TV2: thêm kiểm thử PvP hết hạn`, `TV1: tách 8 quy tắc đồng thuận thành từng hàm có tên`.
-- Trước khi đẩy mã: `npm run typecheck && npm test`. Không commit thư mục `testnet/` vì chứa khoá bí mật.
-- Báo cáo chỉ sửa trong `report/baocao.md` rồi sinh lại file Word bằng script, để mọi người sửa song song mà không xung đột định dạng.
-- Trước buổi trình bày, mỗi người tự chạy màn demo của mình ít nhất một lần trên máy dùng để chiếu.
-
-Danh sách chi tiết công việc của từng thành viên nằm ở Phụ lục B.
-
-## 6.5. Hướng phát triển
+## 6.4. Hướng phát triển
 
 - Mã hoá kênh truyền bằng TLS hai chiều; hỗ trợ HSM cho khoá node và khoá NHTW.
 - Ghi nhận bằng chứng ký đôi lên chuỗi và cơ chế xử lý validator vi phạm.
@@ -1289,7 +1264,7 @@ Danh sách chi tiết công việc của từng thành viên nằm ở Phụ l�
 - Chữ ký gộp (BLS) để giảm kích thước bằng chứng đồng thuận; ảnh chụp trạng thái để node mới đồng bộ nhanh.
 - Thay đổi tập validator có độ trễ (hiệu lực sau một số block) và thử nghiệm triển khai trên nhiều máy ở các vùng mạng khác nhau để đo độ trễ thực tế.
 
-## 6.6. Kết luận
+## 6.5. Kết luận
 
 Đề tài đã hiện thực được yêu cầu "blockchain mini có cơ chế voting đồng thuận" ở mức một hệ thống chạy được như mạng thật: bốn validator độc lập, mỗi block cần ba chữ ký qua hai vòng bỏ phiếu, chịu được một node lỗi và không bao giờ phân nhánh. Việc đặt cơ chế đồng thuận vào bài toán thanh toán liên ngân hàng xuyên biên giới cho thấy rõ ý nghĩa của sổ cái phân tán: không quốc gia nào một mình kiểm soát hạ tầng, mọi thay đổi đều cần đa số 2/3 và ai cũng tự kiểm chứng được lịch sử. Đồng thời, nhóm cũng nhận thức rõ khoảng cách giữa một nguyên mẫu học thuật và hệ thống thanh toán thật, thể hiện qua các hạn chế về quyền riêng tư, bảo mật vận hành và khung pháp lý đã nêu.
 
@@ -1335,7 +1310,7 @@ Danh sách chi tiết công việc của từng thành viên nằm ở Phụ l�
 
 Phụ lục liệt kê toàn bộ 66 ca kiểm thử tự động theo từng tệp. Mã ca gồm tiền tố theo tệp (CS: đồng thuận, CO: lõi chuỗi, LE: sổ cái, ST: cấu trúc dữ liệu, NW: mạng) và số thứ tự theo vị trí trong tệp. Cột kết quả ghi theo lần chạy ngày 18/12/2026 (Mục 5.2).
 
-Table: Bảng 34. Kiểm thử đồng thuận (tests/consensus.test.ts)
+Table: Bảng 33. Kiểm thử đồng thuận (tests/consensus.test.ts)
 
 | Mã | Kịch bản | Kết quả kỳ vọng | Kết quả |
 |:-:|------|------|:-:|
@@ -1352,7 +1327,7 @@ Table: Bảng 34. Kiểm thử đồng thuận (tests/consensus.test.ts)
 | CS-11 | Leader gửi block có giao dịch sai | Validator bầu NIL, mạng đổi leader và vẫn chốt giao dịch đúng | Đạt |
 | CS-12 | Giao dịch nối tiếp nonce gửi tới các node khác nhau | Giao dịch vào chuỗi theo đúng thứ tự nonce | Đạt |
 
-Table: Bảng 35. Kiểm thử lõi chuỗi và lưu trữ (tests/core.test.ts)
+Table: Bảng 34. Kiểm thử lõi chuỗi và lưu trữ (tests/core.test.ts)
 
 | Mã | Kịch bản | Kết quả kỳ vọng | Kết quả |
 |:-:|------|------|:-:|
@@ -1369,7 +1344,7 @@ Table: Bảng 35. Kiểm thử lõi chuỗi và lưu trữ (tests/core.test.ts)
 | CO-11 | Sửa trộm số tiền trong file dữ liệu | Kiểm toán phát hiện, chỉ ra đúng block | Đạt |
 | CO-12 | Phát lại chuỗi dài hơn 200 block | Kiểm toán đọc theo trang, chuỗi hợp lệ | Đạt |
 
-Table: Bảng 36. Kiểm thử sổ cái và nghiệp vụ (tests/ledger.test.ts)
+Table: Bảng 35. Kiểm thử sổ cái và nghiệp vụ (tests/ledger.test.ts)
 
 | Mã | Kịch bản | Kết quả kỳ vọng | Kết quả |
 |:-:|------|------|:-:|
@@ -1404,7 +1379,7 @@ Table: Bảng 36. Kiểm thử sổ cái và nghiệp vụ (tests/ledger.test.ts
 | LE-29 | Mã hoá ví bằng mật khẩu | Giải mã lại đúng khoá; sai mật khẩu báo lỗi | Đạt |
 | LE-30 | Ghi file khoá | File có quyền 0600 | Đạt |
 
-Table: Bảng 37. Kiểm thử cấu trúc dữ liệu (tests/structures.test.ts)
+Table: Bảng 36. Kiểm thử cấu trúc dữ liệu (tests/structures.test.ts)
 
 | Mã | Kịch bản | Kết quả kỳ vọng | Kết quả |
 |:-:|------|------|:-:|
@@ -1413,7 +1388,7 @@ Table: Bảng 37. Kiểm thử cấu trúc dữ liệu (tests/structures.test.ts
 | ST-03 | N = 4 validator | f = 1, quorum = 3 | Đạt |
 | ST-04 | Chọn leader | Luân phiên theo (height + round) mod N trên danh sách đã sắp theo mã | Đạt |
 
-Table: Bảng 38. Kiểm thử mạng và vận hành (tests/network.test.ts)
+Table: Bảng 37. Kiểm thử mạng và vận hành (tests/network.test.ts)
 
 | Mã | Kịch bản | Kết quả kỳ vọng | Kết quả |
 |:-:|------|------|:-:|
@@ -1466,7 +1441,7 @@ Table: Bảng 38. Kiểm thử mạng và vận hành (tests/network.test.ts)
 
 # PHỤ LỤC C. QUY ƯỚC DỮ LIỆU VÀ GIAO DIỆN LẬP TRÌNH
 
-Table: Bảng 39. Quy ước biểu diễn dữ liệu
+Table: Bảng 38. Quy ước biểu diễn dữ liệu
 
 | Dữ liệu | Quy ước | Ví dụ |
 |----|----|----|
