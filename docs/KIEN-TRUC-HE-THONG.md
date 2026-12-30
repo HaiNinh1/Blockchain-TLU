@@ -1,7 +1,7 @@
 # Kiến trúc hệ thống Blockchain-TLU
 
 Mạng thanh toán liên ngân hàng xuyên biên giới trên một blockchain liên minh: mỗi NHTW vận hành một
-validator, các NHTM giao dịch trên sổ cái chung, mọi block cần chữ ký của ≥ 2/3 validator.
+validator, các NHTM giao dịch trên sổ cái chung, mọi block cần chữ ký của trên 2/3 validator.
 Báo cáo đầy đủ ở [`report/baocao.md`](../report/baocao.md). Tài liệu này là bản tra cứu cho lập trình viên.
 
 ---
@@ -103,7 +103,7 @@ classDiagram
     hash = SHA256(header)
     proposerSignature
     transactions: Transaction[]
-    commitVotes: Vote[]  ≥ 2/3 precommit
+    commitVotes: Vote[]  trên 2/3 precommit
   }
   class BlockHeader {
     chainId
@@ -191,9 +191,9 @@ stateDiagram-v2
   Propose --> Prevote: nhận đề xuất hợp lệ → prevote block
   Propose --> Prevote: đề xuất sai / bị khoá vào block khác → prevote NIL
   Propose --> Prevote: hết giờ (3 s + r·0,5 s) → prevote NIL
-  Prevote --> Precommit: ≥ 2/3 prevote cho block → KHOÁ + precommit block
-  Prevote --> Precommit: ≥ 2/3 prevote NIL hoặc hết giờ → precommit NIL
-  Precommit --> Commit: ≥ 2/3 precommit cho block
+  Prevote --> Precommit: trên 2/3 prevote cho block → KHOÁ + precommit block
+  Prevote --> Precommit: trên 2/3 prevote NIL hoặc hết giờ → precommit NIL
+  Precommit --> Commit: trên 2/3 precommit cho block
   Precommit --> Propose: hết giờ → vòng r+1, đổi leader
   Commit --> [*]: lưu block, sang chiều cao kế tiếp
 ```
@@ -205,14 +205,14 @@ Mỗi khi có bản tin mới hoặc hết giờ, bộ máy duyệt các quy t�
 
 | # | Điều kiện | Hành động | Hàm trong `engine.ts` |
 |---|---|---|---|
-| 1 | ≥ 2/3 precommit cho block B ở **bất kỳ** vòng nào | Chốt B kèm các phiếu đó làm bằng chứng | `tryCommitBlock` |
+| 1 | Trên 2/3 precommit cho block B ở **bất kỳ** vòng nào | Chốt B kèm các phiếu đó làm bằng chứng | `tryCommitBlock` |
 | 2 | ≥ f + 1 validator đã ở vòng r' > r | Nhảy sang vòng r' | `trySkipRound` |
 | 3 | Đang chờ đề xuất, nhận đề xuất mới (`polRound = −1`) | Prevote B nếu hợp lệ **và** (chưa khoá hoặc đang khoá chính B); ngược lại NIL | `tryPrevoteNewBlock` |
 | 4 | Đang chờ đề xuất, nhận đề xuất lại kèm `polRound` đã có 2/3 prevote | Prevote B nếu hợp lệ **và** khoá của mình không mới hơn `polRound` (hoặc khoá chính B) | `tryPrevoteReproposedBlock` |
-| 5 | Thấy ≥ 2/3 prevote bất kỳ ở vòng này | Bấm giờ chờ prevote | `armPrevoteTimer` |
-| 6 | ≥ 2/3 prevote cho block của đề xuất vòng này | **Khoá** B (nếu đang ở bước prevote), precommit B; ghi `validBlock`; lưu khoá xuống đĩa | `tryLockAndPrecommit` |
-| 7 | ≥ 2/3 prevote NIL | Precommit NIL | `tryPrecommitNil` |
-| 8 | Thấy ≥ 2/3 precommit bất kỳ ở vòng này | Bấm giờ chờ precommit; hết giờ thì sang vòng mới | `armPrecommitTimer` |
+| 5 | Thấy trên 2/3 prevote bất kỳ ở vòng này | Bấm giờ chờ prevote | `armPrevoteTimer` |
+| 6 | Trên 2/3 prevote cho block của đề xuất vòng này | **Khoá** B (nếu đang ở bước prevote), precommit B; ghi `validBlock`; lưu khoá xuống đĩa | `tryLockAndPrecommit` |
+| 7 | Trên 2/3 prevote NIL | Precommit NIL | `tryPrecommitNil` |
+| 8 | Thấy trên 2/3 precommit bất kỳ ở vòng này | Bấm giờ chờ precommit; hết giờ thì sang vòng mới | `armPrecommitTimer` |
 
 Leader của vòng mới **bắt buộc đề xuất lại `validBlock`** nếu có (kèm `polRound`), thay vì dựng block mới.
 
@@ -242,7 +242,7 @@ Không có khoá, `th` sẽ đề xuất block Y mới ở vòng 1, và `th`, `v
 đã chốt X: chuỗi phân nhánh. Kiểm thử đột biến (tạm tắt các dòng khoá trong `engine.ts`) làm kiểm thử
 này thất bại với hai mã băm khác nhau, chứng tỏ kiểm thử bắt đúng lỗi.
 
-**Lý do toán học:** hai tập ≥ 2/3 trong N = 3f + 1 validator giao nhau ở ít nhất f + 1 validator, tức là có
+**Lý do toán học:** hai tập trên 2/3 trong N = 3f + 1 validator giao nhau ở ít nhất f + 1 validator, tức là có
 ít nhất một validator trung thực. Validator trung thực đã khoá X thì không prevote block khác, trừ khi
 thấy 2/3 prevote cho block khác ở vòng mới hơn. Điều này không thể xảy ra khi X đã được chốt.
 
@@ -278,7 +278,7 @@ thấy 2/3 prevote cho block khác ở vòng mới hơn. Điều này không th�
 | ③ Thời gian | Lớn hơn block trước; khi bỏ phiếu thì không vượt đồng hồ quá 15 giây | Bỏ phiếu (đủ), chốt (chỉ tăng dần) |
 | ④ Validator | `validatorsHash` đúng; người tạo là validator và đúng leader của (height, round); chữ ký đúng; ≤ `maxTxPerBlock` | Bỏ phiếu, chốt, đồng bộ |
 | ⑤ Sổ cái | Áp dụng từng giao dịch lên **bản sao** sổ cái; `stateRoot` khớp header | Bỏ phiếu, chốt, đồng bộ, kiểm toán |
-| ⑥ Bằng chứng | ≥ 2/3 precommit hợp lệ, cùng vòng, cho đúng block, không trùng người | Chốt, đồng bộ, kiểm toán |
+| ⑥ Bằng chứng | Trên 2/3 precommit hợp lệ, cùng vòng, cho đúng block, không trùng người | Chốt, đồng bộ, kiểm toán |
 
 Đồng bộ từ peer đi qua đúng `commitBlock`, nên một peer gian lận không thể đưa block giả vào.
 

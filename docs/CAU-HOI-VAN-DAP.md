@@ -44,7 +44,7 @@ nó nạp dữ liệu từ đĩa và đồng bộ phần còn thiếu. Kiểm th
 
 **B1. Trình bày các bước đồng thuận.**
 Leader đề xuất block có chữ ký → mỗi validator tự kiểm, hợp lệ thì prevote block, không thì prevote NIL →
-thấy ≥ 2/3 prevote cho block thì khoá block và precommit → thấy ≥ 2/3 precommit thì chốt, lưu phiếu làm
+thấy trên 2/3 prevote cho block thì khoá block và precommit → thấy trên 2/3 precommit thì chốt, lưu phiếu làm
 bằng chứng. Không chốt được trong vòng này thì sang vòng mới với leader mới.
 
 **B2. Vì sao cần hai vòng phiếu, một vòng không đủ sao?**
@@ -55,7 +55,7 @@ nên không thể có 2/3 cho Y.
 **B3. Khoá block (locking) là gì? Thiếu nó thì sao?**
 Validator đã precommit X ở vòng r thì bị "khoá" vào X: chỉ prevote X ở các vòng sau, trừ khi thấy 2/3
 prevote cho block khác ở vòng mới hơn r. Leader đang có `validBlock` thì bắt buộc đề xuất lại block đó.
-Phiên bản trước của nhóm không có khoá và bị phân nhánh trong kịch bản ở Hình 9. Kiểm thử
+Phiên bản trước của nhóm không có khoá và bị phân nhánh trong kịch bản ở Hình 11. Kiểm thử
 `KỊCH BẢN PHÂN NHÁNH CỦA BẢN CŨ` dựng lại kịch bản đó. Tắt dòng khoá đi thì kiểm thử thất bại.
 
 **B4. `polRound` là gì?**
@@ -105,7 +105,7 @@ kết quả (ví dụ tự cộng tiền) thì bị bầu NIL. Khởi động l�
 
 **B14. Một block phải qua những kiểm tra nào?**
 Sáu cửa: ① cấu trúc (Merkle, mã băm), ② đúng vị trí (`height`, `prevHash`), ③ thời gian, ④ đúng tập
-validator, đúng leader, chữ ký leader, ⑤ áp dụng thử lên bản sao sổ cái và so `stateRoot`, ⑥ ≥ 2/3
+validator, đúng leader, chữ ký leader, ⑤ áp dụng thử lên bản sao sổ cái và so `stateRoot`, ⑥ trên 2/3
 precommit hợp lệ. → `core/blockchain.ts › check`, `commitBlock`
 
 **B15. Mất điện đúng lúc đang ghi block thì sao?**

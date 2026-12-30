@@ -6,7 +6,7 @@ Bài tập lớn môn **Chuỗi khối và công nghệ sổ cái phân tán** �
 Một blockchain **liên minh (permissioned)** viết bằng TypeScript, đủ để một nhóm tổ chức triển khai và dùng thật:
 mỗi ngân hàng trung ương (NHTW) chạy một node validator, các ngân hàng thương mại (NHTM) chuyển tiền và đổi
 ngoại tệ với nhau trên **một sổ cái chung**. Không quốc gia nào giữ sổ một mình: block chỉ được ghi khi
-**≥ 2/3 validator ký xác nhận** theo thuật toán **Tendermint** (propose → prevote → precommit, có khoá block).
+**trên 2/3 validator ký xác nhận** theo thuật toán **Tendermint** (propose → prevote → precommit, có khoá block).
 
 > Tên các tổ chức trong mạng mẫu (NHTW/NHTM Việt Nam, Thái Lan, Singapore, Malaysia) đều là **giả lập**.
 

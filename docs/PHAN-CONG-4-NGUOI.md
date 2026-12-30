@@ -83,7 +83,7 @@ Chi tiết từng hàm ở [`LUONG-CHAY-CODE.md`](LUONG-CHAY-CODE.md).
 **Phải nói được:**
 
 - Ba bước propose → prevote → precommit; vì sao cần hai vòng phiếu.
-- **Khoá block** và **đề xuất lại** (`validBlock`, `polRound`); kịch bản phân nhánh của bản cũ và cách khoá chặn nó (Hình 9).
+- **Khoá block** và **đề xuất lại** (`validBlock`, `polRound`); kịch bản phân nhánh của bản cũ và cách khoá chặn nó (Hình 11).
 - Bảng quy tắc `applyRules`; chốt ở bất kỳ vòng nào; nhảy vòng khi thấy f + 1 validator ở vòng cao hơn; thời gian chờ tăng dần; không tạo block rỗng.
 - Phiếu và đề xuất có chữ ký, có `chainId`; phát hiện leader gửi hai đề xuất, validator bỏ hai phiếu.
 - Bộ ký chống ký đôi (`signer-state.json`), nhật ký khoá (`consensus-lock.json`).

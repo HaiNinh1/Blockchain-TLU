@@ -40,6 +40,7 @@ from pathlib import Path
 import yaml
 from docx import Document
 from docx.enum.section import WD_SECTION
+from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING
 from docx.oxml import OxmlElement, parse_xml
@@ -262,9 +263,16 @@ def build_reference(path: Path) -> None:
     para_style(doc, "Heading 1", size=15, bold=True, italic=False, align=L, before=0, after=12, keep_next=True, page_break=True)
     para_style(doc, "Heading 2", size=14, bold=True, italic=False, align=L, before=12, after=6, keep_next=True)
     para_style(doc, "Heading 3", size=13, bold=True, italic=True, align=L, before=10, after=4, keep_next=True)
-    para_style(doc, "Heading 4", size=13, bold=False, italic=True, align=L, before=8, after=4, keep_next=True)
-    for toc_name in ("TOC 1", "TOC 2", "TOC 3"):
-        para_style(doc, toc_name, size=12, after=2, line=1.1, align=L)
+    para_style(doc, "Heading 4", size=13, bold=True, italic=False, align=L, before=8, after=4, keep_next=True)
+    # Mẫu của pandoc không có sẵn kiểu mục lục → phải tạo, nếu không Word dùng kiểu mặc định giãn dòng rộng
+    for level in (1, 2, 3):
+        toc_name = f"toc {level}"
+        if toc_name not in [st.name for st in doc.styles]:
+            new = doc.styles.add_style(toc_name, WD_STYLE_TYPE.PARAGRAPH, builtin=True)
+            new.base_style = doc.styles["Normal"]
+            new.element.set(qn("w:styleId"), f"TOC{level}")  # đúng mã Word dùng, nếu khác Word sẽ tạo kiểu mới
+        st = para_style(doc, toc_name, size=12, after=2, line=1.1, align=L)
+        st.paragraph_format.left_indent = Cm(0.45 * (level - 1))
     para_style(doc, "Title", size=18, bold=True, align=C)
     para_style(doc, "Image Caption", size=12, italic=True, bold=False, align=C, before=2, after=12)
     para_style(doc, "Table Caption", size=12, italic=True, bold=False, align=C, before=10, after=4, keep_next=True)
@@ -647,7 +655,7 @@ def format_tables(doc) -> None:
         # thì đặt độ rộng cố định: thu nhỏ cột STT và đảm bảo MSSV nằm gọn 1 dòng
         hdr_texts = [c.text.strip().lower() for c in t.rows[0].cells] if t.rows else []
         if len(hdr_texts) == 5 and hdr_texts[0] == "stt" and "mã sinh viên" in hdr_texts[2]:
-            col_widths_cm = (1.25, 3.1, 2.65, 7.0, 2.0)  # tổng = 16.0 cm (TEXT_WIDTH_CM)
+            col_widths_cm = (1.3, 2.7, 2.5, 7.8, 1.7)  # tổng = 16.0 cm (TEXT_WIDTH_CM)
             total_dxa = int(sum(col_widths_cm) / 2.54 * 1440)
             w.set(qn("w:type"), "dxa")
             w.set(qn("w:w"), str(total_dxa))
@@ -670,7 +678,10 @@ def format_tables(doc) -> None:
                 for cell, w_cm in zip(row.cells, col_widths_cm):
                     set_cell_widths(cell, w_cm)
 
+        n_rows = len(t.rows)
         for ri, row in enumerate(t.rows):
+            # Bảng ngắn nằm trọn một trang; bảng dài thì dòng tiêu đề luôn đi cùng ít nhất hai dòng dữ liệu
+            keep_next = ri < n_rows - 1 and (n_rows <= 6 or ri < 2)
             header = ri == 0 and row._tr.trPr is not None and row._tr.trPr.find(qn("w:tblHeader")) is not None
             trpr = row._tr.get_or_add_trPr()
             if trpr.find(qn("w:cantSplit")) is None:
@@ -684,6 +695,8 @@ def format_tables(doc) -> None:
                     shd.set(qn("w:fill"), "E3E8EF")
                     tcpr.append(shd)
                 for p in cell.paragraphs:
+                    if keep_next:
+                        p.paragraph_format.keep_with_next = True
                     p.paragraph_format.space_before = Pt(1.5)
                     p.paragraph_format.space_after = Pt(1.5)
                     p.paragraph_format.line_spacing = 1.08
@@ -691,7 +704,8 @@ def format_tables(doc) -> None:
                     if p.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY or p.alignment is None:
                         p.alignment = WD_ALIGN_PARAGRAPH.LEFT
                     for run in p.runs:
-                        run.font.size = Pt(11)
+                        mono = run.style is not None and run.style.name == "Verbatim Char"
+                        run.font.size = Pt(9.5 if mono else 11)  # mã nhỏ hơn để tên tệp, tên hàm không bị cắt
                         if header:
                             run.font.bold = True
 

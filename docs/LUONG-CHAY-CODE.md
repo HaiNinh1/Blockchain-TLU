@@ -82,7 +82,7 @@ Ví dụ block #5, vòng 0: leader = `validators[(5 + 0) mod 4]` trên danh sác
 | C6 | Mọi validator | Nhận phiếu, kiểm chữ ký, chặn phiếu trùng (một người hai phiếu khác nhau → `⚠ GIAN LẬN`) | `handleVote` → `addVote` → `consensus/vote.ts › verifyVote` |
 | C7 | Mọi validator | Thấy ≥ 3 prevote cho block → **KHOÁ** block (ghi `consensus-lock.json`) và precommit. Log `③ PRECOMMIT` | `applyRules` → `tryLockAndPrecommit` → `precommit` → `saveLock` |
 | C8 | Mọi validator | Thấy ≥ 3 precommit cho block ở **bất kỳ vòng nào** → chốt | `applyRules` → `tryCommitBlock` → `decide` |
-| C9 | Mọi validator | `commitBlock`: chạy lại 5 cửa + cửa 6 (bằng chứng ≥ 2/3 precommit hợp lệ), ghi block + ảnh chụp sổ cái + chỉ mục giao dịch trong **một** giao dịch SQLite. Log `④ CHỐT BLOCK ✔` | `Blockchain.commitBlock` → `vote.ts › verifyCommitProof` → `SqliteBlockStore.saveBlock` |
+| C9 | Mọi validator | `commitBlock`: chạy lại 5 cửa + cửa 6 (bằng chứng trên 2/3 precommit hợp lệ), ghi block + ảnh chụp sổ cái + chỉ mục giao dịch trong **một** giao dịch SQLite. Log `④ CHỐT BLOCK ✔` | `Blockchain.commitBlock` → `vote.ts › verifyCommitProof` → `SqliteBlockStore.saveBlock` |
 | C10 | Mọi validator | Bỏ giao dịch đã vào block khỏi hàng đợi, kiểm lại phần còn lại, sang chiều cao kế tiếp sau 300 ms | `Mempool.update` → `startHeight(h + 1)` |
 
 Trong lúc đó, API phát sự kiện `block` qua `/events` (SSE). Giao diện web và `cli watch` cập nhật ngay.
@@ -160,7 +160,7 @@ kiểm thử `KỊCH BẢN PHÂN NHÁNH CỦA BẢN CŨ`.
 | 2 | Nạp khoá từ `consensus-lock.json`, vòng đã ký từ `signer-state.json` → không ký mâu thuẫn với điều đã ký trước khi tắt | `ConsensusEngine.startHeight(…, restoring = true)` |
 | 3 | Mỗi 3 giây (và ngay khi nhận bản tin của chiều cao cao hơn): hỏi `GET /p2p/status` từng peer | `BlockchainNode.syncOnce`, `requestSync` |
 | 4 | Peer nào cao hơn thì tải `GET /p2p/blocks?from=…` (100 block một trang) | `HttpTransport.blocks` |
-| 5 | **Từng block đi qua `commitBlock`** với đủ 6 cửa, kể cả bằng chứng ≥ 2/3 chữ ký. Không tin peer: block giả bị từ chối, node chuyển sang peer khác | `syncOnce` |
+| 5 | **Từng block đi qua `commitBlock`** với đủ 6 cửa, kể cả bằng chứng trên 2/3 chữ ký. Không tin peer: block giả bị từ chối, node chuyển sang peer khác | `syncOnce` |
 | 6 | Báo bộ máy đồng thuận nhảy lên chiều cao mới | `notifyChainAdvanced` |
 
 ---

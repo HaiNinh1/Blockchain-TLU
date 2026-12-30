@@ -127,7 +127,7 @@ npm run cli -- transfer --from bank-vn --to bank-th --currency VND --amount 1000
 Chỉ vào `watch` hoặc log: `⏰ HẾT GIỜ` (không có đề xuất, bầu NIL) → `⏰ ĐỔI LEADER` (sang vòng 1,
 leader mới) → `④ CHỐT BLOCK ✔` với 3/4 chữ ký. Giao dịch chốt sau khoảng 4 giây thay vì 0,5 giây.
 
-**Giải thích khoá block (dùng Hình 9 trong báo cáo):** nếu một node đã chốt X ở vòng 0 mà các node khác
+**Giải thích khoá block (dùng Hình 11 trong báo cáo):** nếu một node đã chốt X ở vòng 0 mà các node khác
 không biết, thì vòng 1 vẫn phải chốt X. Khoá buộc leader mới đề xuất lại X. Chạy kiểm thử chứng minh:
 
 ```bash
