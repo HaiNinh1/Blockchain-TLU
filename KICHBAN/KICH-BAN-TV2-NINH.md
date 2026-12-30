@@ -1,9 +1,9 @@
 # Kịch bản thuyết trình và demo — TV2: Nguyễn Hải Ninh
 
 **Phần phụ trách:** khoá Ed25519 · ví mã hoá · số tiền · giao dịch · sổ cái nghiệp vụ (phát hành, chuyển
-tiền, PvP, quản trị) · mempool · genesis · CLI
+tiền, PvP, quản trị) · mempool · genesis
 **Thời lượng:** ~5 phút
-**File:** `src/ledger/*` (keys, keystore, amount, transaction, state, mempool), `src/config/genesis.ts`, `src/cli/index.ts`
+**File:** `src/ledger/*` (keys, keystore, amount, transaction, state, mempool), `src/config/genesis.ts`
 **Kiểm thử:** `tests/ledger.test.ts` (30)
 
 ---
@@ -25,7 +25,7 @@ Trên Windows, nếu không chạy được `kill`/`tail` thì dùng `npm run de
 ## 1. Mở đầu (20–30 giây)
 
 > *"Em là **Nguyễn Hải Ninh**, phụ trách **sổ cái**: tất cả luật nghiệp vụ ngân hàng của hệ thống, gồm ai
-> được phát hành tiền, chuyển tiền thế nào, đổi ngoại tệ PvP, biểu quyết quản trị, cùng phần ví và CLI phía
+> được phát hành tiền, chuyển tiền thế nào, đổi ngoại tệ PvP, biểu quyết quản trị, cùng phần ví của
 > ngân hàng.*
 >
 > *Trên chuỗi không có "tài khoản đăng nhập". Mỗi tổ chức có một **cặp khoá Ed25519**, địa chỉ là 20 byte
@@ -96,10 +96,10 @@ npx vitest run tests/ledger.test.ts                        # 30 kiểm thử ph�
 ## 3. Luồng chạy tổng thể 8 bước (khi thầy hỏi bức tranh chung)
 
 ```text
-① [TV2 cli/index.ts]        signerKey() giải mã ví → GET /accounts lấy nextNonce → createTransaction() ký → POST /tx
-② [TV4 api.ts → TV1 node.ts] submitTransaction(): đã có trong hàng đợi? đã nằm trong block?
+① [TV4 cli/index.ts]        signerKey() giải mã ví → GET /accounts lấy nextNonce → createTransaction() ký → POST /tx
+② [TV4 api.ts → node.ts]     submitTransaction(): đã có trong hàng đợi? đã nằm trong block?
 ③ [TV2 mempool.ts › add]    validateTransaction() (lớp 1) → chạy thử trên sổ nháp (lớp 2) → vào hàng đợi
-④ [TV1 p2p.ts]              Lan truyền cho các validator khác, giữ đúng thứ tự nonce
+④ [TV4 p2p.ts]              Lan truyền cho các validator khác, giữ đúng thứ tự nonce
 ⑤ [TV1 engine.ts]           Leader: mempool.reap() → chain.buildBlock() → ký và đề xuất
 ⑥ [TV1 engine.ts]           Mọi node tự kiểm (gọi lại state.applyTransaction trên bản sao) → prevote → precommit
 ⑦ [TV1 blockchain.ts]       commitBlock(): 6 cửa + 3 chữ ký → ghi SQLite
@@ -119,7 +119,6 @@ npx vitest run tests/ledger.test.ts                        # 30 kiểm thử ph�
 | 5 | `src/ledger/state.ts` | Sổ cái: số dư theo từng đồng tiền, thành viên, đồng tiền, validator, lệnh chào, đề xuất, `paymentId`; hàm `execute` chọn luật theo loại giao dịch, mỗi loại một hàm: `applyTransfer`, `applyMint`, `applySwapAccept`… |
 | 6 | `src/ledger/mempool.ts` | Hàng đợi có sổ nháp: nhận giao dịch chỉ khi áp dụng được nối tiếp; `reap` theo thứ tự đến; `update` sau mỗi block |
 | 7 | `src/config/genesis.ts` | `DEMO_COUNTRIES` (4 nước), `buildDemoGenesis`, `validateGenesisDoc` |
-| 8 | `src/cli/index.ts` | `send()` ký và gửi rồi chờ chốt; `scenario` chạy trọn kịch bản nghiệp vụ |
 
 ---
 

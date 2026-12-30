@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · NODE & P2P]  auth.ts — Xác thực yêu cầu giữa các node
+   [THÀNH VIÊN 4 · NODE & P2P]  auth.ts — Xác thực yêu cầu giữa các node
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Mỗi yêu cầu tới /p2p/* phải kèm 3 header:
                          x-node-id   — mã node gửi (validator hoặc node quan sát)

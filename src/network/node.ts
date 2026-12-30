@@ -1,10 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · NODE & P2P]  node.ts — Lắp ráp một node hoàn chỉnh
+   [THÀNH VIÊN 4 · NODE & P2P]  node.ts — Lắp ráp một node hoàn chỉnh
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Ghép các bộ phận của cả nhóm thành một node:
-                         chuỗi khối + lưu trữ + đồng thuận + P2P (TV1)
+                         chuỗi khối + lưu trữ + đồng thuận (TV1)
                          sổ cái + hàng đợi (TV2) · block, băm, tập validator (TV3)
-                         API + cấu hình vận hành (TV4)
+                         P2P + API + cấu hình vận hành (TV4)
                        rồi điều phối: nhận giao dịch, chuyển bản tin vào bộ máy
                        đồng thuận, đồng bộ chuỗi với peer.
    • Ai gọi file này?  main.ts, network/api.ts, demo.ts, tests/

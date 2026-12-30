@@ -35,11 +35,11 @@ flowchart TB
 ## 2. Kiến trúc phân tầng
 
 Tầng trên chỉ gọi tầng dưới. Hai phần cốt lõi (đồng thuận + chuỗi khối, sổ cái) thuộc TV1 và TV2;
-TV3 làm cấu trúc dữ liệu nền, TV4 làm vận hành và giao diện.
+TV3 làm cấu trúc dữ liệu nền, TV4 làm node, mạng P2P, vận hành và giao diện.
 
 ```mermaid
 flowchart TB
-  subgraph UI["Giao diện — TV2, TV4"]
+  subgraph UI["Giao diện — TV4"]
     cli["cli/index.ts"]
     web["web/ app.js · index.html"]
   end
@@ -47,7 +47,7 @@ flowchart TB
     main["main.ts · config/config.ts · config/testnet.ts"]
     api["network/api.ts"]
   end
-  subgraph NODE["Node và P2P — TV1"]
+  subgraph NODE["Node và P2P — TV4"]
     node["network/node.ts"]
     p2p["network/p2p.ts · auth.ts · local.ts"]
   end

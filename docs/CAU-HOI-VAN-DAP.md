@@ -122,27 +122,9 @@ Sửa một số tiền thì mã băm giao dịch không còn khớp nội dung.
 header thì mã băm block đổi, chữ ký leader và 3 phiếu precommit không còn hợp lệ. Muốn làm giả phải có
 khoá của ≥ 3 validator.
 
-**B18. Các node nói chuyện với nhau thế nào?**
-HTTP. Đề xuất, phiếu, giao dịch được đẩy qua `POST /p2p/message`. Trạng thái và block được kéo qua
-`GET /p2p/status`, `/p2p/blocks`. → `network/p2p.ts`
-
-**B19. Người ngoài gửi phiếu giả vào `/p2p` được không?**
-Không. Mọi yêu cầu `/p2p` phải có chữ ký Ed25519 của một node trong danh sách validator/quan sát, phủ phương
-thức, đường dẫn, thời điểm và mã băm thân yêu cầu. Lệch giờ quá 60 giây bị từ chối, để chặn phát lại yêu cầu
-cũ. Thêm vào đó, mỗi phiếu tự có chữ ký validator. → `network/auth.ts`, kiểm thử 401
-
-**B20. Node mới bật lấy dữ liệu từ peer, có phải tin peer không?**
-Không. Mỗi block tải về đều đi qua `commitBlock` với đủ sáu cửa, kể cả 2/3 chữ ký. Peer gửi block giả thì
-block bị từ chối và node chuyển sang hỏi peer khác. → `network/node.ts › syncOnce`
-
-**B21. Khi đo hiệu năng nhóm phát hiện lỗi gì?**
-Giao dịch được lan truyền song song, nên peer nhận nonce 5 trước nonce 4 và từ chối. Leader thiếu giao dịch
-nên các node chờ hết giờ. 200 giao dịch mất 7,2 giây. Sửa bằng hàng đợi tuần tự cho từng peer: còn 1,2 giây
-(khoảng 165 giao dịch/giây). → `p2p.ts › enqueueTx`, `drain`
-
 ---
 
-## C. Nguyễn Hải Ninh — Sổ cái, ví, CLI ★
+## C. Nguyễn Hải Ninh — Sổ cái, ví ★
 
 **C1. Chữ ký Ed25519 bảo vệ giao dịch thế nào?**
 Ký lên JSON chuẩn hoá của toàn bộ thân giao dịch, gồm `chainId`, loại, người gửi, nonce, nội dung. Sửa một
@@ -212,7 +194,7 @@ Mọi node tính ra cùng một kết quả, không cần trao đổi. → `vali
 
 ---
 
-## E. Trần Văn Hồng Quân — Vận hành và giao diện
+## E. Trần Văn Hồng Quân — Node, P2P, vận hành và giao diện
 
 **E1. Node quan sát dùng để làm gì?**
 Đơn vị kiểm toán hoặc cơ quan giám sát chạy node này để có bản sao đầy đủ và tự kiểm chứng toàn chuỗi,
@@ -237,6 +219,29 @@ Server-Sent Events: trình duyệt mở `GET /events`, node đẩy sự kiện `
 **E6. Dừng node thế nào cho an toàn?**
 Nhận SIGINT/SIGTERM thì dừng bộ máy đồng thuận, đóng API, đóng CSDL. Dù bị tắt đột ngột, SQLite (WAL) và bộ
 ký có `fsync` vẫn đảm bảo không mất block đã chốt và không ký đôi.
+
+**E7. Gõ một lệnh `transfer` thì CLI làm những gì?**
+Mở ví bằng mật khẩu → hỏi node `chainId` và nonce kế tiếp → tạo và ký giao dịch ngay tại máy → gửi `POST /tx`
+→ cứ 0,4 giây hỏi lại một lần cho tới khi giao dịch được chốt hoặc bị loại (tối đa 30 giây). Khoá bí mật không
+được gửi đi. → `cli/index.ts › send`, `waitForCommit`
+
+**E8. Các node nói chuyện với nhau thế nào?**
+HTTP. Đề xuất, phiếu, giao dịch được đẩy qua `POST /p2p/message`. Trạng thái và block được kéo qua
+`GET /p2p/status`, `/p2p/blocks`. → `network/p2p.ts`
+
+**E9. Người ngoài gửi phiếu giả vào `/p2p` được không?**
+Không. Mọi yêu cầu `/p2p` phải có chữ ký Ed25519 của một node trong danh sách validator/quan sát, phủ phương
+thức, đường dẫn, thời điểm và mã băm thân yêu cầu. Lệch giờ quá 60 giây bị từ chối, để chặn phát lại yêu cầu
+cũ. Thêm vào đó, mỗi phiếu tự có chữ ký validator. → `network/auth.ts`, kiểm thử 401
+
+**E10. Node mới bật lấy dữ liệu từ peer, có phải tin peer không?**
+Không. Mỗi block tải về đều đi qua `commitBlock` với đủ sáu cửa, kể cả 2/3 chữ ký. Peer gửi block giả thì
+block bị từ chối và node chuyển sang hỏi peer khác. → `network/node.ts › syncOnce`
+
+**E11. Khi đo hiệu năng nhóm phát hiện lỗi gì?**
+Giao dịch được lan truyền song song, nên peer nhận nonce 5 trước nonce 4 và từ chối. Leader thiếu giao dịch
+nên các node chờ hết giờ. 200 giao dịch mất 7,2 giây. Sửa bằng hàng đợi tuần tự cho từng peer: còn 1,2 giây
+(khoảng 165 giao dịch/giây). → `p2p.ts › enqueueTx`, `drain`
 
 ---
 

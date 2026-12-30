@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · NODE & P2P]  p2p.ts — Liên lạc giữa các node qua HTTP có chữ ký
+   [THÀNH VIÊN 4 · NODE & P2P]  p2p.ts — Liên lạc giữa các node qua HTTP có chữ ký
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Định nghĩa giao diện Transport (gửi bản tin, hỏi trạng
                        thái, tải block) và bản cài đặt qua HTTP. Mọi yêu cầu đều

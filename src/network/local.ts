@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 1 · NODE & P2P]  local.ts — Mạng giả lập trong một tiến trình
+   [THÀNH VIÊN 4 · NODE & P2P]  local.ts — Mạng giả lập trong một tiến trình
    ───────────────────────────────────────────────────────────────────────────
    • File này làm gì?  Nối nhiều BlockchainNode trong cùng một tiến trình bằng
                        lời gọi hàm thay cho HTTP. Logic đồng thuận giống hệt bản

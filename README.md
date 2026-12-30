@@ -88,9 +88,9 @@ sửa `listen.host` thành `0.0.0.0` và địa chỉ các peer trong `peers` c�
    Hệ thống lõi NHTM ──REST API──▶ Node validator (một node / một NHTW)
                                       │
    ┌──────────────────────────────────▼──────────────────────────────────┐
-   │ GIAO DIỆN    web/ · cli/                                            │  ← TV4 · TV2
+   │ GIAO DIỆN    web/ · cli/                                            │  ← TV4
    │ VẬN HÀNH     api · main · config · testnet · demo · Docker          │  ← TV4
-   │ NODE & P2P   network/: node · p2p · auth · local                    │  ← TV1
+   │ NODE & P2P   network/: node · p2p · auth · local                    │  ← TV4
    │ ĐỒNG THUẬN   consensus/: engine · vote · proposal · signer          │  ← TV1
    │ CHUỖI KHỐI   core/: blockchain · storage                            │  ← TV1
    │ SỔ CÁI       ledger/: state · mempool · transaction · keys · ...    │  ← TV2
@@ -99,15 +99,15 @@ sửa `listen.host` thành `0.0.0.0` và địa chỉ các peer trong `peers` c�
          ▲ P2P HTTP có chữ ký giữa các validator · node quan sát đồng bộ block để kiểm toán
 ```
 
-Hai phần cốt lõi (đồng thuận và sổ cái nghiệp vụ) do nhóm trưởng và Ninh phụ trách. Hai thành viên còn lại
-làm phần nền tảng và vận hành.
+Hai phần cốt lõi (đồng thuận và sổ cái nghiệp vụ) do nhóm trưởng và Ninh phụ trách. Hữu Quân làm
+phần nền tảng; Hồng Quân làm node, mạng P2P, vận hành và giao diện.
 
 | Thành viên | Phụ trách | Kiểm thử |
 |---|---|---|
-| **TV1 — Nguyễn Hồng Phúc** (nhóm trưởng) | **Đồng thuận và chuỗi khối:** `consensus/engine.ts`, `vote.ts`, `proposal.ts`, `signer.ts`; `core/blockchain.ts`, `storage.ts`; `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts` | `consensus.test.ts` (12), `core.test.ts` (12) |
-| **TV2 — Nguyễn Hải Ninh** | **Sổ cái nghiệp vụ:** `ledger/*` (khoá, ví mã hoá, số tiền, giao dịch, sổ cái, mempool), `config/genesis.ts`, `cli/index.ts` | `ledger.test.ts` (30) |
+| **TV1 — Nguyễn Hồng Phúc** (nhóm trưởng) | **Đồng thuận và chuỗi khối:** `consensus/engine.ts`, `vote.ts`, `proposal.ts`, `signer.ts`; `core/blockchain.ts`, `storage.ts` | `consensus.test.ts` (12), `core.test.ts` (12) |
+| **TV2 — Nguyễn Hải Ninh** | **Sổ cái nghiệp vụ:** `ledger/*` (khoá, ví mã hoá, số tiền, giao dịch, sổ cái, mempool), `config/genesis.ts` | `ledger.test.ts` (30) |
 | **TV3 — Nguyễn Hữu Quân** | **Cấu trúc dữ liệu nền:** `types.ts`, `core/hash.ts`, `merkle.ts`, `block.ts`, `consensus/validatorSet.ts` | `structures.test.ts` (4) |
-| **TV4 — Trần Văn Hồng Quân** | **Vận hành và giao diện:** `network/api.ts`, `config/config.ts`, `testnet.ts`, `main.ts`, `demo.ts`, `web/*`, Docker, `scripts/` | `network.test.ts` (8) |
+| **TV4 — Trần Văn Hồng Quân** | **Node, P2P, vận hành và giao diện:** `network/*` (node, P2P, xác thực, mạng giả lập, API), `config/config.ts`, `testnet.ts`, `main.ts`, `demo.ts`, `cli/index.ts`, `web/*`, Docker, `scripts/` | `network.test.ts` (8) |
 
 Mỗi file mã nguồn mở đầu bằng khối chú thích **[THÀNH VIÊN n]** trả lời ba câu: *file này làm gì · ai gọi nó · nó gọi ai*.
 

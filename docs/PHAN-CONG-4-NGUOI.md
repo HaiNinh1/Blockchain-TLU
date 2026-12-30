@@ -5,7 +5,7 @@ Hai phần **cốt lõi** của đề tài do nhóm trưởng và Ninh đảm nh
 - **Đồng thuận và chuỗi khối**, đúng yêu cầu "cơ chế voting đồng thuận".
 - **Sổ cái nghiệp vụ**: luật thanh toán liên ngân hàng.
 
-Hai bạn Quân làm các phần **nền tảng và vận hành** bao quanh, nhẹ hơn. Mỗi người vẫn sở hữu một nhóm file,
+Hữu Quân làm **cấu trúc dữ liệu nền**; Hồng Quân làm **node, mạng P2P, vận hành và giao diện**. Mỗi người vẫn sở hữu một nhóm file,
 có kiểm thử riêng và một đoạn trình bày. **Ai cũng phải nắm Phần chung** bên dưới.
 
 ---
@@ -14,19 +14,19 @@ có kiểm thử riêng và một đoạn trình bày. **Ai cũng phải nắm P
 
 | | Người | Chủ đề | File phụ trách | Kiểm thử | Trình bày |
 |---|---|---|---|---|---|
-| **TV1** | **Nguyễn Hồng Phúc** (nhóm trưởng) | ★ **Đồng thuận Tendermint và chuỗi khối** | `consensus/engine.ts`, `vote.ts`, `proposal.ts`, `signer.ts`; `core/blockchain.ts`, `storage.ts`; `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts` | `consensus.test.ts` (12), `core.test.ts` (12) | Mở đầu; hai vòng phiếu, khoá block, tắt leader, khởi động lại và đồng bộ |
-| **TV2** | **Nguyễn Hải Ninh** | ★ **Sổ cái nghiệp vụ, ví, CLI** | `ledger/*` (keys, keystore, amount, transaction, state, mempool), `config/genesis.ts`, `cli/index.ts` | `ledger.test.ts` (30) | Phát hành, chuyển tiền, `paymentId`, PvP |
+| **TV1** | **Nguyễn Hồng Phúc** (nhóm trưởng) | ★ **Đồng thuận Tendermint và chuỗi khối** | `consensus/engine.ts`, `vote.ts`, `proposal.ts`, `signer.ts`; `core/blockchain.ts`, `storage.ts` | `consensus.test.ts` (12), `core.test.ts` (12) | Mở đầu; hai vòng phiếu, khoá block, tắt leader, khởi động lại và đồng bộ |
+| **TV2** | **Nguyễn Hải Ninh** | ★ **Sổ cái nghiệp vụ, ví** | `ledger/*` (keys, keystore, amount, transaction, state, mempool), `config/genesis.ts` | `ledger.test.ts` (30) | Phát hành, chuyển tiền, `paymentId`, PvP |
 | **TV3** | **Nguyễn Hữu Quân** | Cấu trúc dữ liệu nền | `types.ts`, `core/hash.ts`, `merkle.ts`, `block.ts`, `consensus/validatorSet.ts` | `structures.test.ts` (4) | Block trông thế nào; sửa trộm → kiểm toán phát hiện |
-| **TV4** | **Trần Văn Hồng Quân** | Vận hành và giao diện | `network/api.ts`, `config/config.ts`, `testnet.ts`, `main.ts`, `demo.ts`, `web/*`, `Dockerfile`, `scripts/` | `network.test.ts` (8) | Giao diện web, Docker, kết luận |
+| **TV4** | **Trần Văn Hồng Quân** | Node, P2P, vận hành và giao diện | `network/*` (node, p2p, auth, local, api), `config/config.ts`, `testnet.ts`, `main.ts`, `demo.ts`, `cli/index.ts`, `web/*`, `Dockerfile`, `scripts/` | `network.test.ts` (8) | Giao diện web, Docker, kết luận |
 
 ### Độ khó từng phần
 
 | Người | Độ khó | Chỗ khó nhất |
 |---|---|---|
-| **TV1 — Phúc** | ★★★★★ | Vì sao cần khoá block; bảng quy tắc `applyRules`; kịch bản phân nhánh; sáu cửa kiểm tra block; đồng bộ không cần tin peer |
+| **TV1 — Phúc** | ★★★★★ | Vì sao cần khoá block; bảng quy tắc `applyRules`; kịch bản phân nhánh; sáu cửa kiểm tra block |
 | **TV2 — Ninh** | ★★★★☆ | "Tất cả hoặc không"; ký quỹ PvP; mempool có trạng thái chờ; biểu quyết quản trị |
 | **TV3 — Hữu Quân** | ★★☆☆☆ | Vì sao phải chuẩn hoá JSON trước khi băm; cây Merkle với số phần tử lẻ; công thức N = 3f + 1 |
-| **TV4 — Hồng Quân** | ★★☆☆☆ | Cấu hình node và testnet; API có token và giới hạn tần suất; ví trong trình duyệt |
+| **TV4 — Hồng Quân** | ★★★☆☆ | Đồng bộ không cần tin peer; giữ thứ tự giao dịch khi lan truyền; cấu hình node và testnet; API có token và giới hạn tần suất; CLI và ví trong trình duyệt ký giao dịch tại máy người dùng |
 
 ---
 
@@ -52,10 +52,10 @@ có kiểm thử riêng và một đoạn trình bày. **Ai cũng phải nắm P
 ### 3. Hành trình của MỘT lệnh chuyển tiền — 8 bước
 
 ```
- ① TV2  cli/index.ts          bank-vn gõ lệnh chuyển 250 triệu VND cho bank-th → KÝ bằng khoá tại máy
+ ① TV4  cli/index.ts          bank-vn gõ lệnh chuyển 250 triệu VND cho bank-th → KÝ bằng khoá tại máy
  ② TV4  network/api.ts        Node vn nhận giao dịch đã ký qua POST /tx
  ③ TV2  ledger/mempool.ts     Kiểm chữ ký, chainId, nonce, số dư, paymentId → vào hàng đợi
- ④ TV1  network/p2p.ts        Lan truyền cho các validator khác (giữ đúng thứ tự)
+ ④ TV4  network/p2p.ts        Lan truyền cho các validator khác (giữ đúng thứ tự)
  ⑤ TV1  consensus/engine.ts   Leader (chọn theo công thức của TV3) đóng block, ký, ĐỀ XUẤT
  ⑥ TV1  consensus/engine.ts   Mọi node tự kiểm → PREVOTE → đủ 3 → KHOÁ + PRECOMMIT → đủ 3 → CHỐT
  ⑦ TV1  core/blockchain.ts    Sáu cửa kiểm tra (băm, Merkle của TV3) + 3 chữ ký → ghi SQLite
@@ -88,13 +88,12 @@ Chi tiết từng hàm ở [`LUONG-CHAY-CODE.md`](LUONG-CHAY-CODE.md).
 - Phiếu và đề xuất có chữ ký, có `chainId`; phát hiện leader gửi hai đề xuất, validator bỏ hai phiếu.
 - Bộ ký chống ký đôi (`signer-state.json`), nhật ký khoá (`consensus-lock.json`).
 - Sáu cửa kiểm tra block; vì sao `stateRoot` nằm trong header; ghi SQLite nguyên tử; kiểm toán `verifyChain`.
-- Lắp ráp node (`node.ts`); đồng bộ kéo, không cần tin peer; xác thực P2P; lỗi thứ tự nonce khi lan truyền song song và cách sửa.
 - Kiểm thử đột biến: tắt dòng khoá → kiểm thử phân nhánh thất bại.
 
 **Màn demo:** `cli watch` thấy từng bước. Tắt node đang là leader → `⏰ HẾT GIỜ` → `⏰ ĐỔI LEADER` → vẫn
 chốt với 3 chữ ký. Bật lại → node nạp từ SQLite và đồng bộ. Chạy `npx vitest run tests/consensus.test.ts`.
 
-## Thành viên 2 — Nguyễn Hải Ninh: Sổ cái nghiệp vụ, ví, CLI ★
+## Thành viên 2 — Nguyễn Hải Ninh: Sổ cái nghiệp vụ, ví ★
 
 **Phải nói được:**
 
@@ -124,14 +123,16 @@ chốt với 3 chữ ký. Bật lại → node nạp từ SQLite và đồng b�
 **Màn demo:** `cli block latest` (chỉ vào header, `txRoot`, phiếu precommit) → `cli tx <hash>` (bằng
 chứng Merkle hợp lệ) → `tamper 1` trên node kiểm toán → `verify` báo đúng block và giao dịch bị sửa.
 
-## Thành viên 4 — Trần Văn Hồng Quân: Vận hành và giao diện
+## Thành viên 4 — Trần Văn Hồng Quân: Node, P2P, vận hành và giao diện
 
 **Phải nói được:**
 
+- Lắp ráp node (`node.ts`); đồng bộ kéo, không cần tin peer; xác thực P2P (`auth.ts`); lỗi thứ tự nonce khi lan truyền song song và cách sửa (`p2p.ts`).
 - Mỗi node chạy từ một file `config.json`; `npm run testnet` sinh khoá ngẫu nhiên, genesis, cấu hình, ví mã hoá, `docker-compose.yml` (`config/*`).
 - Khởi động và dừng node an toàn (`main.ts`); chạy bằng Docker (`Dockerfile`).
 - REST API cho ngân hàng, token, giới hạn tần suất, SSE cho giao diện (`api.ts`).
 - Giao diện web: ví giải mã và ký ngay trong trình duyệt bằng WebCrypto, khoá không gửi lên node (`web/app.js`).
+- CLI: mở ví, hỏi nonce, ký tại máy, gửi `POST /tx` rồi chờ chốt; `watch` và `scenario` (`cli/index.ts`).
 - Demo tường thuật 8 màn (`demo.ts`).
 
 **Màn demo:** giao diện web: mở ví bank-vn, chuyển tiền, block mới hiện ngay; (tuỳ chọn) `docker compose up`;

@@ -26,10 +26,10 @@ cover:
 
 | STT | Họ và tên | Mã sinh viên | Nhiệm vụ | Mức độ hoàn thành |
 |:-:|----|:-:|----------|:-:|
-| 1 | Nguyễn Hồng Phúc (Nhóm trưởng) | 2351170611 | Thiết kế và cài đặt thuật toán đồng thuận Tendermint (đề xuất, prevote, precommit, cơ chế khoá, đổi vòng); bộ ký chống ký đôi; kiểm tra và chốt block, lưu trữ SQLite, kiểm toán toàn chuỗi; lắp ráp node, đồng bộ, kênh P2P có xác thực; 24 kiểm thử đồng thuận và lõi chuỗi; điều phối nhóm. | 100% |
-| 2 | Nguyễn Hải Ninh | 2351170609 | Thiết kế và cài đặt sổ cái nghiệp vụ đa tiền tệ: khoá Ed25519, ví mã hoá, số tiền nguyên, tám loại giao dịch, phát hành/thu hồi, chuyển tiền có paymentId, hoán đổi PvP có ký quỹ, quản trị liên minh, mempool có trạng thái chờ; genesis mạng mẫu; công cụ dòng lệnh (CLI); 30 kiểm thử sổ cái. | 100% |
+| 1 | Nguyễn Hồng Phúc (Nhóm trưởng) | 2351170611 | Thiết kế và cài đặt thuật toán đồng thuận Tendermint (đề xuất, prevote, precommit, cơ chế khoá, đổi vòng); bộ ký chống ký đôi; kiểm tra và chốt block, lưu trữ SQLite, kiểm toán toàn chuỗi; 24 kiểm thử đồng thuận và lõi chuỗi; điều phối nhóm. | 100% |
+| 2 | Nguyễn Hải Ninh | 2351170609 | Thiết kế và cài đặt sổ cái nghiệp vụ đa tiền tệ: khoá Ed25519, ví mã hoá, số tiền nguyên, tám loại giao dịch, phát hành/thu hồi, chuyển tiền có paymentId, hoán đổi PvP có ký quỹ, quản trị liên minh, mempool có trạng thái chờ; genesis mạng mẫu; 30 kiểm thử sổ cái. | 100% |
 | 3 | Nguyễn Hữu Quân | 2351170612 | Cấu trúc dữ liệu nền: kiểu dữ liệu dùng chung, JSON chuẩn hoá và SHA-256, cây Merkle và bằng chứng Merkle, định dạng block và block genesis, công thức tập validator (quorum, leader); 4 kiểm thử cấu trúc dữ liệu; sơ đồ dữ liệu trong báo cáo. | 100% |
-| 4 | Trần Văn Hồng Quân | 2351170613 | Vận hành và giao diện: REST API có token và giới hạn tần suất, luồng sự kiện thời gian thực, cấu hình node, sinh mạng mới, khởi động/dừng node, demo tường thuật, giao diện web chín trang có ví ký trong trình duyệt, Docker và script vận hành; 8 kiểm thử mạng HTTP thật; tổng hợp báo cáo. | 100% |
+| 4 | Trần Văn Hồng Quân | 2351170613 | Node, vận hành và giao diện: REST API có token và giới hạn tần suất, luồng sự kiện thời gian thực, cấu hình node, sinh mạng mới, khởi động/dừng node, demo tường thuật, phụ trách phần lắp ráp node, đồng bộ, kênh P2P có xác thực và công cụ dòng lệnh (CLI), giao diện web chín trang có ví ký trong trình duyệt, Docker và script vận hành; 8 kiểm thử mạng HTTP thật; tổng hợp báo cáo. | 100% |
 
 # LỜI MỞ ĐẦU
 
@@ -804,7 +804,7 @@ Sau mỗi block, mempool bỏ các giao dịch đã vào block, dựng lại tr�
 
 Kiểm toán trả lời câu hỏi: *dữ liệu đang nằm trên đĩa của node này có đúng là chuỗi mà liên minh đã đồng thuận không?* Mỗi node quan sát (và mọi node khác) tự trả lời được câu hỏi đó mà không cần tin bất kỳ ai, chỉ cần tệp `genesis.json` chung. Chức năng được cài trong hàm `verifyChain` (`core/blockchain.ts`), gọi qua `GET /verify`, lệnh `cli verify` hoặc trang Kiểm toán trên giao diện web.
 
-**Nguyên tắc.** Kiểm toán **không tin dữ liệu đang có trong bộ nhớ** và cũng không tin ảnh chụp sổ cái đã lưu. Nó dựng lại sổ cái từ đầu bằng `genesis.json`, rồi đọc lại từng block từ SQLite và phát lại toàn bộ giao dịch, giống như một node mới tham gia mạng.
+**Nguyên tắc.** Kiểm toán **không tin dữ liệu đang có trong bộ nhớ** và cũng không tin ảnh chụp sổ cái đã lưu. Nó dựng lại sổ cái từ đầu bằng `genesis.json`, rồi đọc lại từng block từ SQLite và phát lại toàn bộ giao dịch.
 
 **Các bước.**
 
@@ -812,14 +812,14 @@ Kiểm toán trả lời câu hỏi: *dữ liệu đang nằm trên đĩa của 
 2. Đọc block theo từng trang 200 block, để chuỗi dài không làm tràn bộ nhớ. Với mỗi block, kiểm tra lần lượt:
    - cấu trúc tự nhất quán: đúng chainId, mã băm block khớp header, txRoot khớp danh sách giao dịch, không có giao dịch trùng;
    - liên kết: `prevHash` bằng mã băm block trước, timestamp tăng dần;
-   - quyền tạo block: `validatorsHash` khớp tập validator **tại thời điểm đó** (tập này có thể đã đổi qua biểu quyết quản trị), người đề xuất thuộc tập validator và chữ ký của người đề xuất hợp lệ;
+   - quyền tạo block: `validatorsHash` khớp tập validator **tại thời điểm đó** (tập này có thể đã đổi qua biểu quyết quản trị), người đề xuất thuộc tập validator và chữ ký của người đề xuất hợp lệ. Kiểm toán không kiểm lại người đề xuất có đúng leader của (chiều cao, vòng) hay không và giới hạn số giao dịch mỗi block, vì hai điều kiện này đã được kiểm khi chốt block và bằng chứng ≥ 2/3 precommit ở bước sau đã đủ chứng minh block được liên minh chấp nhận;
    - bằng chứng đồng thuận: có ≥ 2/3 phiếu precommit hợp lệ cho đúng block này;
    - kết quả thực thi: áp dụng lại mọi giao dịch lên trạng thái đang dựng, stateRoot thu được phải bằng stateRoot ghi trong header.
 3. Block hợp lệ thì trạng thái và tập validator được cập nhật để kiểm tra block kế tiếp. Gặp lỗi đầu tiên thì dừng ngay.
 
-**Kết quả** gồm ba trường: `valid` (hợp lệ hay không), `checkedBlocks` (số block đã qua kiểm tra) và `error` dạng "Block #k: lý do", chỉ ra **block đầu tiên** bị sai cùng loại sai phạm. Ví dụ, sửa một số tiền trong block 1 làm mã băm giao dịch không còn khớp nội dung, nên kiểm toán báo đúng block 1 (Mục 5.4).
+**Kết quả** gồm ba trường: `valid` (hợp lệ hay không), `checkedBlocks` (số block đã qua kiểm tra) và `error` dạng "Block #k: lý do" (hoặc "Block genesis đã bị thay đổi"), chỉ ra **block đầu tiên** bị sai cùng loại sai phạm. Ví dụ, sửa một số tiền trong block 1 làm mã băm giao dịch không còn khớp nội dung, nên kiểm toán báo đúng block 1 (Mục 5.4).
 
-**Quan hệ với các cơ chế khác.** Khi khởi động, node chỉ so stateRoot của ảnh chụp với block mới nhất (Mục 3.6.5), nhanh nhưng không phát hiện được block cũ bị sửa. Kiểm toán chậm hơn (tỉ lệ với độ dài chuỗi) nhưng kiểm được toàn bộ lịch sử. Vì mỗi node kiểm toán bản sao của chính mình, chạy kiểm toán trên nhiều node cho phép khoanh vùng: node nào báo lỗi thì dữ liệu của node đó hỏng, và có thể xoá dữ liệu để đồng bộ lại từ các peer (Mục 3.10). Kiểm toán chỉ đọc nên không ảnh hưởng đến đồng thuận đang chạy.
+**Quan hệ với các cơ chế khác.** Khi khởi động, node chỉ so stateRoot của ảnh chụp với block mới nhất (Mục 3.6.5), nhanh nhưng không phát hiện được block cũ bị sửa. Kiểm toán chậm hơn (tỉ lệ với độ dài chuỗi) nhưng kiểm được toàn bộ lịch sử. Vì mỗi node tự kiểm toán bản sao của chính mình, chạy kiểm toán trên nhiều node cho phép khoanh vùng: node nào báo lỗi thì dữ liệu của node đó hỏng, và có thể xoá dữ liệu để đồng bộ lại từ các peer (Mục 3.10). Kiểm toán chỉ đọc nên không làm thay đổi dữ liệu; tuy nhiên hàm chạy đồng bộ trên luồng duy nhất của node, nên với chuỗi rất dài, lúc kiểm toán node sẽ tạm chậm xử lý bản tin đồng thuận. Vì vậy nên chạy kiểm toán định kỳ trên node quan sát thay vì trên validator.
 
 ## 3.12. Thiết kế chức năng theo dõi mạng thời gian thực
 
@@ -828,11 +828,11 @@ Chức năng này giúp người vận hành và đơn vị giám sát thấy m�
 **Dữ liệu theo dõi.**
 
 - `GET /status`: trạng thái của chính node (mã node, vai trò, chiều cao, mã băm block mới nhất, số giao dịch đang chờ).
-- `GET /network`: node **hỏi hộ** mọi peer rồi trả về một danh sách gồm mỗi node: có trực tuyến không, chiều cao, mã băm block mới nhất. Giao diện chỉ cần kết nối tới một node vẫn thấy được toàn mạng. Một node có chiều cao thấp hơn hẳn là đang tụt hậu hoặc mất kết nối.
+- `GET /network`: node **hỏi hộ** các validator khác rồi trả về một danh sách gồm mỗi node: có trực tuyến không, chiều cao, mã băm block mới nhất. Giao diện chỉ cần kết nối tới một node vẫn thấy được cả tập validator (node quan sát không nằm trong danh sách peer nên không xuất hiện ở đây). Một node có chiều cao thấp hơn hẳn là đang tụt hậu hoặc mất kết nối.
 - `GET /consensus`: ảnh chụp bộ máy đồng thuận của node: chiều cao, vòng, bước hiện tại (propose/prevote/precommit), leader của vòng, quorum và số lỗi chịu được, vòng và block đang khoá, đề xuất đang xét, **danh sách prevote và precommit của từng validator** trong vòng hiện tại (bỏ cho block nào hay NIL), thống kê tích luỹ (số block đã chốt, số lần đổi vòng, số phiếu nhận, số bản tin bị từ chối, số lần phát hiện ký đôi) và 40 sự kiện đồng thuận gần nhất.
 - `GET /events`: luồng Server-Sent Events. Khi kết nối, node gửi sự kiện `hello` kèm chiều cao hiện tại; mỗi lần chốt block, node đẩy sự kiện `block` gồm tóm tắt block và danh sách giao dịch (mã băm, loại, người gửi); cứ 15 giây gửi một dòng chú thích rỗng để proxy không cắt kết nối.
 
-**Cách giao diện sử dụng.** Trang Tổng quan của giao diện web mở một kết nối `/events` và làm mới dữ liệu ngay khi có block mới. Vì trạng thái bỏ phiếu thay đổi cả *giữa* hai block, trang hỏi thêm `/network` và `/consensus` mỗi 1,5 giây, nhưng chỉ khi đang mở tab Tổng quan và cửa sổ đang hiển thị. Lệnh `cli watch` hỏi `/network`, `/consensus` và 6 block mới nhất mỗi giây rồi vẽ lại cả màn hình; `cli consensus` in nhật ký đồng thuận một lần.
+**Cách giao diện sử dụng.** Giao diện web mở một kết nối `/events` duy nhất cho cả ứng dụng; mỗi khi có block mới, trang đang mở được vẽ lại ngay (trừ trang Tra cứu và Kiểm toán, vốn chỉ chạy khi người dùng bấm nút). Vì trạng thái bỏ phiếu thay đổi cả *giữa* hai block, trang Tổng quan còn hỏi lại `/network`, `/consensus`, block và giao dịch mới nhất, `/mempool` mỗi 1,5 giây, nhưng chỉ khi đang mở tab này và cửa sổ đang hiển thị. Lệnh `cli watch` hỏi `/network`, `/consensus` và 6 block mới nhất mỗi giây rồi vẽ lại cả màn hình; `cli consensus` in nhật ký đồng thuận một lần.
 
 **Lựa chọn thiết kế.** Server-Sent Events được chọn thay cho WebSocket vì luồng dữ liệu chỉ một chiều (node → người xem), chạy trên HTTP thường, trình duyệt tự kết nối lại khi mất mạng, và không cần thêm thư viện. Do `EventSource` của trình duyệt không gửi được header, khi node bật xác thực thì token được truyền qua tham số `?token=` trên địa chỉ.
 
@@ -1421,17 +1421,16 @@ Table: Bảng 37. Kiểm thử mạng và vận hành (tests/network.test.ts)
 - `consensus/signer.ts`: bộ ký có trạng thái lưu trên đĩa, chống ký lùi và ký đôi.
 - `core/blockchain.ts`: kiểm tra block ứng viên theo sáu điều kiện; chốt block khi có bằng chứng đồng thuận; leader dựng block; tra cứu giao dịch kèm bằng chứng Merkle; kiểm toán phát lại toàn chuỗi.
 - `core/storage.ts`: lưu trữ SQLite với giao dịch nguyên tử, chỉ mục giao dịch và lịch sử theo địa chỉ; bản lưu trong bộ nhớ cho kiểm thử.
-- `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts`: lắp ráp node; đồng bộ theo trang; chữ ký node trên từng yêu cầu HTTP; hàng đợi giao dịch có thứ tự cho từng peer; mạng mô phỏng có thể làm rơi bản tin để kiểm thử.
 - Kiểm thử CS-01 đến CS-12 và CO-01 đến CO-12; kiểm thử đột biến cơ chế khoá; điều phối nhóm.
 
-**B.2. Nguyễn Hải Ninh — Sổ cái, nghiệp vụ và CLI**
+**B.2. Nguyễn Hải Ninh — Sổ cái và nghiệp vụ**
 
 - `ledger/keys.ts`, `ledger/keystore.ts`: khoá Ed25519, ký và xác minh, địa chỉ từ khoá công khai; file ví mã hoá PBKDF2 + AES-256-GCM, file khoá quyền 0600.
 - `ledger/amount.ts`: số tiền số nguyên dạng chuỗi, cộng trừ bằng BigInt, đổi đơn vị hiển thị.
 - `ledger/transaction.ts`: tạo và kiểm tra tự thân tám loại giao dịch.
 - `ledger/state.ts`: sổ cái đa tiền tệ với toàn bộ quy tắc nghiệp vụ ở Bảng 15: phát hành, chuyển tiền, PvP có ký quỹ, quản trị liên minh; stateRoot; ảnh chụp để lưu trữ. Mỗi loại giao dịch là một hàm riêng (`applyTransfer`, `applyMint`, `applyBurn`, `applySwapOffer`, `applySwapAccept`, `applySwapCancel`, `applyGovPropose`, `applyGovApprove`), tách rõ phần kiểm tra và phần ghi.
 - `ledger/mempool.ts`: hàng đợi có trạng thái chờ, sửa lỗi thứ tự nonce của bản cũ.
-- `config/genesis.ts`, `cli/index.ts`: genesis của mạng mẫu 4 quốc gia; CLI đầy đủ, gồm cả lệnh `scenario` chạy trọn kịch bản trên mạng thật.
+- `config/genesis.ts`: genesis của mạng mẫu 4 quốc gia.
 - Kiểm thử LE-01 đến LE-30.
 
 **B.3. Nguyễn Hữu Quân — Cấu trúc dữ liệu nền**
@@ -1442,10 +1441,12 @@ Table: Bảng 37. Kiểm thử mạng và vận hành (tests/network.test.ts)
 - `consensus/validatorSet.ts`: quorum, số lỗi chịu được, chọn leader, mã băm tập validator.
 - Kiểm thử ST-01 đến ST-04; sơ đồ cấu trúc dữ liệu trong báo cáo.
 
-**B.4. Trần Văn Hồng Quân — Vận hành và giao diện**
+**B.4. Trần Văn Hồng Quân — Node, P2P, vận hành và giao diện**
 
+- `network/node.ts`, `p2p.ts`, `auth.ts`, `local.ts`: phụ trách phần lắp ráp node; đồng bộ theo trang; chữ ký node trên từng yêu cầu HTTP; hàng đợi giao dịch có thứ tự cho từng peer; mạng mô phỏng có thể làm rơi bản tin để kiểm thử.
 - `network/api.ts`: REST API, luồng sự kiện, token, giới hạn tần suất.
 - `config/config.ts`, `config/testnet.ts`, `main.ts`: cấu hình node, sinh mạng mới với khoá ngẫu nhiên, khởi động và dừng an toàn.
+- `cli/index.ts`: phụ trách CLI, gồm cả lệnh `scenario` chạy trọn kịch bản trên mạng thật.
 - `web/`: giao diện chín trang và ví ký giao dịch bằng WebCrypto.
 - `Dockerfile`, `scripts/`: đóng gói và vận hành; `demo.ts`: demo tường thuật 8 màn.
 - Kiểm thử NW-01 đến NW-08; tổng hợp báo cáo và script sinh file Word.
