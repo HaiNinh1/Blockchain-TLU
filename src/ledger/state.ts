@@ -1,29 +1,23 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 2 · SỔ CÁI]  state.ts — Sổ cái nhiều đồng tiền (world state)
+   [TV2 · SỔ CÁI]  state.ts — Sổ cái trung tâm và toàn bộ luật nghiệp vụ
    ───────────────────────────────────────────────────────────────────────────
-   • File này làm gì?  Giữ TOÀN BỘ trạng thái hiện tại của mạng và áp dụng
-                       từng giao dịch theo luật nghiệp vụ:
-                         - số dư từng tài khoản theo từng đồng tiền, nonce
-                         - danh sách thành viên (ai được giao dịch, ai bị đóng băng)
-                         - danh mục đồng tiền và bên phát hành, tổng cung
-                         - tập validator / node quan sát
-                         - lệnh chào hoán đổi đang mở (tiền đang bị khoá)
-                         - đề xuất quản trị đang chờ đủ phiếu
-                         - các paymentId đã dùng (chống ghi trùng)
-   • Ai gọi file này?  core/blockchain.ts (áp dụng block), ledger/mempool.ts
-                       (chạy thử giao dịch), config/genesis.ts (kiểm tra genesis),
-                       network/api.ts (đọc dữ liệu, thông qua blockchain.ts)
-   • File này gọi ai?  ledger/transaction.ts, ledger/amount.ts, ledger/keys.ts,
-                       core/hash.ts
+   • HÌNH DUNG NGOÀI ĐỜI:
+                  Như cuốn sổ kế toán tổng 8 trang kèm bộ luật nghiệp vụ mà cả 4 nước
+                  cùng giữ giống hệt nhau để tự ghi sổ và đối chiếu số dư từng đồng.
+   • LÀM GÌ:      Lưu toàn bộ trạng thái hiện tại của mạng (số dư các ngân hàng, danh sách
+                  thành viên, đồng tiền, lệnh hoán đổi PvP, đề xuất quản trị) và xử lý
+                  luật nghiệp vụ (kiểm tra lớp 2) cho đủ 8 loại giao dịch.
+   • TẠI SAO CẦN: Đây là "bộ não kế toán" của blockchain. Mọi node trong mạng đều chạy
+                  đúng file này trên cùng các block để tự tính ra cùng một bảng số dư giống hệt nhau.
 
-   💡 3 NGUYÊN TẮC
-      1. TẤT ĐỊNH: cùng trạng thái + cùng giao dịch ⇒ mọi node ra cùng kết quả.
-         Vì vậy không dùng Date.now() hay số ngẫu nhiên ở đây; thời gian lấy từ
-         timestamp của block (ctx.time).
-      2. KIỂM TRA TRƯỚC, GHI SAU: mỗi giao dịch kiểm tra đủ mọi điều kiện rồi
-         mới thay đổi dữ liệu ⇒ giao dịch lỗi không để lại dấu vết.
-      3. stateRoot = SHA-256(toàn bộ trạng thái đã chuẩn hoá). Được ghi vào
-         header block ⇒ node nào tính lệch một đồng cũng bị phát hiện ngay.
+   • Ý CHÍNH CẦN NHỚ:
+     - 8 nghiệp vụ gồm: chuyển tiền (transfer), phát hành/thu hồi (mint/burn),
+       hoán đổi ngoại tệ PvP an toàn (swap_offer/accept/cancel), và bỏ phiếu quản trị
+       đạt >= 2/3 NHTW (gov_propose/approve).
+     - Nguyên tắc "kiểm tra hết rồi mới ghi": sai bất kỳ điều kiện nào thì từ chối luôn,
+       không làm thay đổi một số liệu nào trên sổ cái.
+     - Không dùng giờ máy (Date.now) hay số ngẫu nhiên mà lấy giờ của block (ctx.time),
+       để 4 node ở 4 nước luôn tính ra stateRoot (dấu vân tay sổ cái) giống hệt nhau.
    ═══════════════════════════════════════════════════════════════════════════ */
 import { hashObject } from '../core/hash.js';
 import type {
@@ -39,24 +33,23 @@ import type {
   TxOf,
   ValidatorInfo,
 } from '../types.js';
-import { addAmount, cmpAmount, formatUnits, subAmount } from './amount.js';
+import { addAmount, formatUnits, isLess, subAmount } from './amount.js';
 import { addressFromPublicKey } from './keys.js';
 import { validateGovActionShape, validateTransaction } from './transaction.js';
 
-/** Ngữ cảnh của block đang áp dụng */
+/** Thông tin của block chứa giao dịch — dùng `ctx.time` thay `Date.now()` để mọi node tính ra cùng kết quả */
 export interface TxContext {
-  height: number;
-  /** timestamp của block (ms) */
-  time: number;
+  height: number; // số thứ tự block
+  time: number; // giờ của block (mili giây)
 }
 
+/** Một tài khoản (giữ số thứ tự `nonce` và số dư nhiều đồng tiền cùng lúc) */
 export interface AccountState {
-  nonce: number;
-  /** mã tiền → số dư (không lưu số dư 0) */
-  balances: Record<string, Amount>;
+  nonce: number; // số giao dịch đã gửi, cũng là nonce của giao dịch kế tiếp
+  balances: Record<string, Amount>; // mã tiền → số dư, vd { VND: "5000000", THB: "150025" }
 }
 
-/** Dạng JSON thuần của trạng thái — để lưu xuống đĩa và tính stateRoot */
+/** Toàn bộ sổ cái dạng object thường (không chứa Map) để lưu đĩa và băm ra `stateRoot` */
 export interface StateSnapshot {
   chainId: string;
   accounts: Record<string, AccountState>;
@@ -69,37 +62,41 @@ export interface StateSnapshot {
   payments: Record<string, string>;
 }
 
-/** 10 ký tự đầu của địa chỉ/hash — đủ để nhận ra trong thông báo lỗi */
-const short = (text: string) => text.slice(0, 10);
+/** LÀM GÌ: Cắt 10 ký tự đầu của địa chỉ hoặc mã băm cho thông báo lỗi đỡ dài */
+function short(text: string): string {
+  return text.slice(0, 10);
+}
 
 export class WorldState {
-  private accounts = new Map<string, AccountState>();
-  private members = new Map<string, Member>();
-  private currencies = new Map<string, Currency>();
-  private validators: ValidatorInfo[] = [];
-  private observers: ObserverInfo[] = [];
-  private offers = new Map<string, SwapOffer>();
-  private proposals = new Map<string, GovProposal>();
-  /** "địa chỉ gửi:paymentId" → hash giao dịch đã dùng mã đó */
-  private payments = new Map<string, string>();
+  readonly chainId: string;
 
-  // Ghi "readonly chainId" ngay trong ngoặc = TypeScript tự tạo trường this.chainId và gán luôn.
-  // private: bên ngoài không `new` được, phải đi qua fromGenesis / fromSnapshot
-  private constructor(readonly chainId: string) {}
+  // 8 bảng dữ liệu của sổ cái trong RAM:
+  private accounts = new Map<string, AccountState>(); // địa chỉ → tài khoản (nonce + số dư nhiều đồng tiền)
+  private members = new Map<string, Member>(); // địa chỉ → thành viên (NHTW / NHTM)
+  private currencies = new Map<string, Currency>(); // mã tiền → thông tin đồng tiền & tổng cung
+  private validators: ValidatorInfo[] = []; // danh sách validator hiện tại
+  private observers: ObserverInfo[] = []; // danh sách node kiểm toán (auditor)
+  private offers = new Map<string, SwapOffer>(); // mã lệnh chào → lệnh PvP đang mở & giữ tiền khoá
+  private proposals = new Map<string, GovProposal>(); // mã đề xuất → đề xuất quản trị đang chờ đủ phiếu
+  private payments = new Map<string, string>(); // "địa chỉ gửi:paymentId" → mã giao dịch đã dùng
+
+  constructor(chainId: string) {
+    this.chainId = chainId;
+  }
 
   /* ═════════════════════════════════════════════════════════════════════════
-     KHỞI TẠO / SAO CHÉP / CHỤP ẢNH
+     TẠO SỔ CÁI, SAO CHÉP, TÍNH STATEROOT
      ═════════════════════════════════════════════════════════════════════════ */
 
   /**
-   * Dựng trạng thái ban đầu từ genesis.json — ném lỗi nếu genesis mâu thuẫn.
-   * Thứ tự là bắt buộc: đồng tiền cần bên phát hành đã là thành viên, số dư cần
-   * cả thành viên lẫn đồng tiền đã có.
+   * LÀM GÌ: Dựng sổ cái ban đầu từ `genesis.json` (nạp validator, auditor, thành viên, đồng tiền và số dư).
+   * TẠI SAO CẦN: Kiểm tra chặt từng mục giống luật quản trị để chặn file genesis bị sai ngay lúc khởi động.
    */
   static fromGenesis(genesis: GenesisDoc): WorldState {
     const state = new WorldState(genesis.chainId);
     if (!genesis.validators?.length) throw new Error('Genesis phải có ít nhất 1 validator');
 
+    // Thêm thành viên trước đồng tiền vì đồng tiền cần bên phát hành là thành viên NHTW
     for (const validator of genesis.validators) {
       state.applyGenesisAction(`validator ${validator.id}`, { type: 'add_validator', validator });
     }
@@ -113,6 +110,7 @@ export class WorldState {
       state.applyGenesisAction(`đồng tiền ${currency.code}`, { type: 'add_currency', currency });
     }
 
+    // Số dư ban đầu (mạng mẫu để trống, NHTW tự phát hành sau)
     for (const entry of genesis.balances ?? []) {
       const currency = state.currencies.get(entry.currency);
       if (!currency) throw new Error(`Genesis — số dư dùng đồng tiền lạ ${entry.currency}`);
@@ -120,146 +118,176 @@ export class WorldState {
         throw new Error(`Genesis — số dư cho địa chỉ không phải thành viên ${entry.address}`);
       }
       state.credit(entry.address, entry.currency, entry.amount);
-      state.currencies.set(currency.code, { ...currency, totalSupply: addAmount(currency.totalSupply, entry.amount) });
+      currency.totalSupply = addAmount(currency.totalSupply, entry.amount);
     }
     return state;
   }
 
-  /**
-   * Mỗi mục trong genesis đi qua đúng các bước kiểm tra của một quyết định quản trị,
-   * chỉ khác là không cần bỏ phiếu. `label` cho biết mục nào sai khi báo lỗi.
-   */
+  /** LÀM GÌ: Kiểm tra và nạp 1 mục của genesis theo đúng luật quản trị (nhưng không cần bỏ phiếu) */
   private applyGenesisAction(label: string, action: GovAction): void {
-    const error = validateGovActionShape(action) ?? this.checkGovAction(action);
+    const shapeError = validateGovActionShape(action);
+    if (shapeError) throw new Error(`Genesis — ${label}: ${shapeError}`);
+    const error = this.checkGovAction(action);
     if (error) throw new Error(`Genesis — ${label}: ${error}`);
     this.executeGov(action);
   }
 
-  /*
-   * VÌ SAO PHẢI CHÉP OBJECT?
-   * Trong JavaScript, `b = a` không tạo object mới: a và b cùng trỏ tới một object,
-   * sửa b là a đổi theo. Sổ nháp (clone) phải tách hẳn sổ thật, nên ta chép:
-   *   - { ...x }            chép một lớp, đủ khi các trường chỉ là chuỗi/số
-   *   - structuredClone(x)  chép mọi lớp, cần khi bên trong còn object/mảng
-   *                         (lệnh chào có give/receive, đề xuất có action/approvals)
-   * Cũng vì vậy, trong file này { ...account, nonce: 5 } nghĩa là "tạo bản mới, giữ
-   * nguyên các trường cũ của account, chỉ thay nonce".
+  /**
+   * LÀM GÌ: Đổi toàn bộ sổ cái sang object thường (sao chép sâu bằng `structuredClone`).
+   * TẠI SAO CẦN: Dùng để lưu xuống SQLite, tính `stateRoot` và sao chép mà không sợ sửa nhầm dữ liệu thật.
    */
+  snapshot(): StateSnapshot {
+    return structuredClone({
+      chainId: this.chainId,
+      accounts: Object.fromEntries(this.accounts),
+      members: Object.fromEntries(this.members),
+      currencies: Object.fromEntries(this.currencies),
+      validators: this.validators,
+      observers: this.observers,
+      offers: Object.fromEntries(this.offers),
+      proposals: Object.fromEntries(this.proposals),
+      payments: Object.fromEntries(this.payments),
+    });
+  }
 
-  /** Dựng lại trạng thái từ ảnh chụp */
-  static fromSnapshot(snap: StateSnapshot): WorldState {
-    const state = new WorldState(snap.chainId);
-    for (const [address, account] of Object.entries(snap.accounts)) {
-      state.accounts.set(address, { nonce: account.nonce, balances: { ...account.balances } });
-    }
-    for (const [address, member] of Object.entries(snap.members)) state.members.set(address, { ...member });
-    for (const [code, currency] of Object.entries(snap.currencies)) state.currencies.set(code, { ...currency });
-    state.validators = snap.validators.map((validator) => ({ ...validator }));
-    state.observers = snap.observers.map((observer) => ({ ...observer }));
-    for (const [id, offer] of Object.entries(snap.offers)) state.offers.set(id, structuredClone(offer));
-    for (const [id, proposal] of Object.entries(snap.proposals)) state.proposals.set(id, structuredClone(proposal));
-    for (const [key, txHash] of Object.entries(snap.payments)) state.payments.set(key, txHash);
+  /** LÀM GÌ: Dựng lại sổ cái `WorldState` từ object `StateSnapshot` (ngược với `snapshot`) */
+  static fromSnapshot(snapshot: StateSnapshot): WorldState {
+    const copy = structuredClone(snapshot);
+    const state = new WorldState(copy.chainId);
+    state.accounts = new Map(Object.entries(copy.accounts));
+    state.members = new Map(Object.entries(copy.members));
+    state.currencies = new Map(Object.entries(copy.currencies));
+    state.validators = copy.validators;
+    state.observers = copy.observers;
+    state.offers = new Map(Object.entries(copy.offers));
+    state.proposals = new Map(Object.entries(copy.proposals));
+    state.payments = new Map(Object.entries(copy.payments));
     return state;
   }
 
-  /** Chụp ảnh trạng thái: đổi các Map thành object thường để ghi được ra JSON */
-  snapshot(): StateSnapshot {
-    const snap: StateSnapshot = {
-      chainId: this.chainId,
-      accounts: {},
-      members: {},
-      currencies: {},
-      validators: this.getValidators(),
-      observers: this.getObservers(),
-      offers: {},
-      proposals: {},
-      payments: {},
-    };
-    for (const [address, account] of this.accounts) {
-      snap.accounts[address] = { nonce: account.nonce, balances: { ...account.balances } };
-    }
-    for (const [address, member] of this.members) snap.members[address] = { ...member };
-    for (const [code, currency] of this.currencies) snap.currencies[code] = { ...currency };
-    for (const [id, offer] of this.offers) snap.offers[id] = structuredClone(offer);
-    for (const [id, proposal] of this.proposals) snap.proposals[id] = structuredClone(proposal);
-    for (const [key, txHash] of this.payments) snap.payments[key] = txHash;
-    return snap;
-  }
-
-  /** Hash của toàn bộ trạng thái (canonicalize sắp xếp key ⇒ không phụ thuộc thứ tự chèn) */
-  stateRoot(): string {
-    return hashObject(this.snapshot());
-  }
-
-  /** Bản sao độc lập, dùng làm sổ nháp để chạy thử giao dịch */
+  /**
+   * LÀM GÌ: Tạo bản sao độc lập của sổ cái hiện tại.
+   * TẠI SAO CẦN: Dùng làm sổ nháp để chạy thử giao dịch/block mà không làm hỏng sổ thật.
+   */
   clone(): WorldState {
     return WorldState.fromSnapshot(this.snapshot());
   }
 
+  /**
+   * LÀM GÌ: Băm toàn bộ sổ cái thành 1 mã `stateRoot` duy nhất (ghi vào header block).
+   * TẠI SAO CẦN: Hai node chỉ cần lệch nhau 1 đồng thì `stateRoot` khác ngay → phát hiện sai lệch tức thì.
+   */
+  stateRoot(): string {
+    return hashObject(this.snapshot());
+  }
+
   /* ═════════════════════════════════════════════════════════════════════════
-     TRUY VẤN
+     ĐỌC DỮ LIỆU
      ═════════════════════════════════════════════════════════════════════════ */
+
+  /** LÀM GÌ: Lấy `nonce` kế tiếp của địa chỉ này (chưa gửi lần nào thì là 0) */
   getNonce(address: string): number {
     return this.accounts.get(address)?.nonce ?? 0;
   }
+
+  /** LÀM GÌ: Lấy số dư của 1 đồng tiền (chưa có thì trả "0") */
   getBalance(address: string, currency: string): Amount {
     return this.accounts.get(address)?.balances[currency] ?? '0';
   }
+
+  /** LÀM GÌ: Lấy bảng số dư tất cả đồng tiền của 1 địa chỉ (trả bản sao chống sửa gốc) */
   getBalances(address: string): Record<string, Amount> {
-    return { ...(this.accounts.get(address)?.balances ?? {}) };
+    const account = this.accounts.get(address);
+    if (!account) return {};
+    return { ...account.balances };
   }
+
+  /** LÀM GÌ: Tìm thành viên theo địa chỉ ví */
   getMember(address: string): Member | undefined {
     return this.members.get(address);
   }
-  memberById(id: string): Member | undefined {
-    return [...this.members.values()].find((member) => member.id === id);
-  }
+
+  /** LÀM GÌ: Lấy danh sách mọi thành viên, sắp theo mã */
   listMembers(): Member[] {
     return [...this.members.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
+
+  /** LÀM GÌ: Tìm thành viên theo mã dễ đọc (vd "bank-vn") */
+  memberById(id: string): Member | undefined {
+    return [...this.members.values()].find((member) => member.id === id);
+  }
+
+  /** LÀM GÌ: Tìm thông tin đồng tiền theo mã (vd "VND") */
   getCurrency(code: string): Currency | undefined {
     return this.currencies.get(code);
   }
+
+  /** LÀM GÌ: Lấy danh sách mọi đồng tiền, sắp theo mã */
   listCurrencies(): Currency[] {
     return [...this.currencies.values()].sort((a, b) => a.code.localeCompare(b.code));
   }
+
+  /** LÀM GÌ: Lấy bản sao danh sách validator hiện tại */
   getValidators(): ValidatorInfo[] {
-    return this.validators.map((validator) => ({ ...validator }));
+    return structuredClone(this.validators);
   }
+
+  /** LÀM GÌ: Tìm validator theo địa chỉ ví (dùng kiểm tra quyền quản trị) */
   validatorByAddress(address: string): ValidatorInfo | undefined {
     return this.validators.find((validator) => validator.address === address);
   }
+
+  /** LÀM GÌ: Lấy bản sao danh sách node quan sát (auditor) */
   getObservers(): ObserverInfo[] {
-    return this.observers.map((observer) => ({ ...observer }));
+    return structuredClone(this.observers);
   }
+
+  /** LÀM GÌ: Tìm 1 lệnh chào PvP đang mở theo mã lệnh */
   getOffer(id: string): SwapOffer | undefined {
     return this.offers.get(id);
   }
-  /** Lệnh cũ đứng trước; cùng block thì xếp theo id (hiệu bằng 0 thì `||` mới xét vế sau) */
+
+  /** LÀM GÌ: Liệt kê mọi lệnh chào PvP đang mở (cũ đứng trước) */
   listOffers(): SwapOffer[] {
-    return [...this.offers.values()].sort((a, b) => a.createdHeight - b.createdHeight || a.id.localeCompare(b.id));
+    return [...this.offers.values()].sort(olderFirst);
   }
+
+  /** LÀM GÌ: Tìm 1 đề xuất quản trị đang chờ theo mã đề xuất */
   getProposal(id: string): GovProposal | undefined {
     return this.proposals.get(id);
   }
-  /** Đề xuất cũ đứng trước; cùng block thì xếp theo id (hiệu bằng 0 thì `||` mới xét vế sau) */
+
+  /** LÀM GÌ: Liệt kê mọi đề xuất quản trị đang chờ (cũ đứng trước) */
   listProposals(): GovProposal[] {
-    return [...this.proposals.values()].sort((a, b) => a.createdHeight - b.createdHeight || a.id.localeCompare(b.id));
+    return [...this.proposals.values()].sort(olderFirst);
   }
-  /** Hash giao dịch đã dùng paymentId này (nếu có) */
+
+  /**
+   * LÀM GÌ: Tra xem người gửi này đã dùng `paymentId` này ở giao dịch nào chưa.
+   * TẠI SAO CẦN: Dùng khoá `from:paymentId` để chống cùng 1 ngân hàng gửi trùng hoá đơn mà không ảnh hưởng ngân hàng khác.
+   */
   paymentTx(from: string, paymentId: string): string | undefined {
     return this.payments.get(`${from}:${paymentId}`);
   }
-  /** Ngưỡng phiếu quản trị = ngưỡng đồng thuận: ⌊2N/3⌋ + 1 */
+
+  /**
+   * LÀM GÌ: Tính số phiếu tối thiểu để thông qua đề xuất quản trị (`⌊2N/3⌋ + 1`).
+   * TẠI SAO CẦN: Có 4 validator cần 3 phiếu; nếu quản trị thêm validator thứ 5 thì tự đổi thành 4 phiếu.
+   */
   govQuorum(): number {
     return Math.floor((2 * this.validators.length) / 3) + 1;
   }
-  /** Tổng số tiền đang bị khoá trong lệnh chào hoán đổi, theo đồng tiền */
+
+  /**
+   * LÀM GÌ: Tính tổng số tiền đang bị khoá trong các lệnh chào PvP theo từng đồng tiền.
+   * TẠI SAO CẦN: Để kiểm toán bất biến: tổng cung luôn bằng tổng số dư các ví cộng với tiền đang khoá.
+   */
   escrowed(): Record<string, Amount> {
     const totals: Record<string, Amount> = {};
     for (const offer of this.offers.values()) {
-      const { currency, amount } = offer.give;
-      totals[currency] = addAmount(totals[currency] ?? '0', amount);
+      const currency = offer.give.currency;
+      const oldTotal = totals[currency] ?? '0';
+      totals[currency] = addAmount(oldTotal, offer.give.amount);
     }
     return totals;
   }
@@ -269,28 +297,30 @@ export class WorldState {
      ═════════════════════════════════════════════════════════════════════════ */
 
   /**
-   * Áp dụng MỘT giao dịch. Trả về null nếu thành công, hoặc lý do từ chối
-   * (khi bị từ chối, trạng thái KHÔNG thay đổi gì).
+   * LÀM GÌ: Kiểm tra lớp 1, kiểm tra `nonce` rồi chạy luật nghiệp vụ cho 1 giao dịch; thành công mới tăng `nonce + 1`.
+   * TẠI SAO CẦN: Nếu bị từ chối ở bất kỳ bước nào thì sổ cái và `nonce` không hề thay đổi.
    */
   applyTransaction(tx: Transaction, ctx: TxContext): string | null {
+    // ① Lớp 1: định dạng, mã mạng, mã băm, chữ ký
     const invalid = validateTransaction(tx, this.chainId);
     if (invalid) return invalid;
+
+    // ② Chống gửi lại giao dịch cũ (replay): nonce phải đúng số kế tiếp
     const nonce = this.getNonce(tx.from);
     if (tx.nonce !== nonce) return `Nonce sai: cần ${nonce}, nhận ${tx.nonce}`;
 
+    // ③ Lớp 2: chạy luật nghiệp vụ
     const rejectedReason = this.execute(tx, ctx);
     if (rejectedReason) return rejectedReason;
 
-    // Phải đọc tài khoản SAU execute, vì số dư có thể vừa thay đổi
-    const account = this.account(tx.from);
-    this.accounts.set(tx.from, { ...account, nonce: account.nonce + 1 });
+    // ④ Thành công thì tăng nonce
+    this.getOrCreateAccount(tx.from).nonce += 1;
     return null;
   }
 
   /**
-   * Áp dụng cả danh sách theo nguyên tắc "tất cả hoặc không": chạy trên sổ nháp,
-   * mọi giao dịch đều ổn mới lấy sổ nháp thay sổ thật.
-   * Hiện chỉ dùng trong kiểm thử; block thật đi qua executeBlock ở core/blockchain.ts (cùng ý tưởng).
+   * LÀM GÌ: Áp dụng cả danh sách giao dịch theo kiểu "tất cả hoặc không" (chạy trên bản nháp `clone()` trước).
+   * TẠI SAO CẦN: Hỏng 1 giao dịch thì huỷ cả danh sách, sổ thật không bị cập nhật nửa vời.
    */
   applyTransactions(txs: Transaction[], ctx: TxContext): string | null {
     const draft = this.clone();
@@ -298,38 +328,11 @@ export class WorldState {
       const error = draft.applyTransaction(tx, ctx);
       if (error) return `Giao dịch ${short(tx.hash)} (${tx.type}) lỗi: ${error}`;
     }
-    this.replaceWith(draft);
+    Object.assign(this, draft); // tất cả đều qua → chép bản nháp đè lên sổ thật
     return null;
   }
 
-  private replaceWith(other: WorldState): void {
-    this.accounts = other.accounts;
-    this.members = other.members;
-    this.currencies = other.currencies;
-    this.validators = other.validators;
-    this.observers = other.observers;
-    this.offers = other.offers;
-    this.proposals = other.proposals;
-    this.payments = other.payments;
-  }
-
-  /**
-   * Chọn luật nghiệp vụ theo loại giao dịch — mỗi loại một hàm apply… ở ngay bên dưới.
-   *
-   * QUY ƯỚC CHUNG của các hàm apply…, checkGovAction và requireActive:
-   *   - Trả về `string | null`: null = ĐƯỢC, chuỗi = lý do từ chối.
-   *   - `kiểm tra A ?? kiểm tra B`: A trả null (ổn) thì mới xét tiếp B.
-   *   - Mỗi hàm apply… có hai phần: KIỂM TRA (không sửa gì) rồi mới GHI. Nhờ vậy
-   *     giao dịch bị từ chối giữa chừng không để lại dấu vết.
-   *   - Giao dịch sai nhiều chỗ thì bước kiểm tra đứng trước quyết định lý do mà người
-   *     dùng nhìn thấy. Đồng thuận không so câu chữ này, chỉ cần mọi node cùng kết luận
-   *     ĐƯỢC hay KHÔNG.
-   *   - `cmpAmount(a, b) < 0` nghĩa là a < b. Số tiền là chuỗi nên không so trực
-   *     tiếp được: JavaScript coi chuỗi "9" lớn hơn chuỗi "10".
-   *
-   * Kiểu `TxOf<'transfer'>` = giao dịch loại transfer, nhờ đó TypeScript biết payload
-   * có những trường nào.
-   */
+  /** LÀM GÌ: Chọn đúng hàm xử lý luật nghiệp vụ cho 1 trong 8 loại giao dịch */
   private execute(tx: Transaction, ctx: TxContext): string | null {
     switch (tx.type) {
       case 'transfer':
@@ -352,161 +355,170 @@ export class WorldState {
   }
 
   /**
-   * CHUYỂN TIỀN giữa hai thành viên. Ví dụ: bank-vn chuyển 5 triệu VND cho bank-th
-   * ⇒ bank-vn giảm 5 triệu, bank-th tăng 5 triệu, tổng cung không đổi.
-   * paymentId là mã lệnh do ngân hàng gửi tự đặt: lỡ gửi lại cùng một lệnh thì lần
-   * sau bị từ chối, tiền không bị trừ hai lần.
+   * LÀM GÌ: Chuyển tiền giữa 2 thành viên — kiểm tra quyền, đồng tiền, `paymentId`, đủ số dư rồi trừ/cộng tiền.
+   * TẠI SAO CẦN: Lưu `paymentId` đã dùng để chống lỗi mạng gửi trùng hoá đơn (dù mang `nonce` mới vẫn không bị trừ tiền 2 lần).
    */
   private applyTransfer(tx: TxOf<'transfer'>): string | null {
-    const payload = tx.payload;
+    const { to, currency: code, amount, paymentId } = tx.payload;
 
     // KIỂM TRA
-    const inactive = this.requireActive(tx.from, 'Người gửi') ?? this.requireActive(payload.to, 'Người nhận');
-    if (inactive) return inactive;
-    const currency = this.currencies.get(payload.currency);
-    if (!currency) return `Đồng tiền ${payload.currency} chưa được liên minh chấp nhận`;
-    const usedBy = this.paymentTx(tx.from, payload.paymentId);
-    if (usedBy) return `paymentId "${payload.paymentId}" đã được dùng ở giao dịch ${short(usedBy)} — không ghi trùng`;
-    const balance = this.getBalance(tx.from, payload.currency);
-    if (cmpAmount(balance, payload.amount) < 0) {
+    const senderError = this.requireActive(tx.from, 'Người gửi');
+    if (senderError) return senderError;
+    const receiverError = this.requireActive(to, 'Người nhận');
+    if (receiverError) return receiverError;
+
+    const currency = this.currencies.get(code);
+    if (!currency) return `Đồng tiền ${code} chưa được liên minh chấp nhận`;
+
+    const usedBy = this.paymentTx(tx.from, paymentId);
+    if (usedBy) return `paymentId "${paymentId}" đã được dùng ở giao dịch ${short(usedBy)} — không ghi trùng`;
+
+    const balance = this.getBalance(tx.from, code);
+    if (isLess(balance, amount)) {
       const have = formatUnits(balance, currency.decimals);
-      const need = formatUnits(payload.amount, currency.decimals);
-      return `Số dư ${payload.currency} không đủ: có ${have}, cần ${need}`;
+      const need = formatUnits(amount, currency.decimals);
+      return `Số dư ${code} không đủ: có ${have}, cần ${need}`;
     }
 
     // GHI
-    this.debit(tx.from, payload.currency, payload.amount);
-    this.credit(payload.to, payload.currency, payload.amount);
-    this.payments.set(`${tx.from}:${payload.paymentId}`, tx.hash);
+    this.debit(tx.from, code, amount);
+    this.credit(to, code, amount);
+    this.payments.set(`${tx.from}:${paymentId}`, tx.hash);
     return null;
   }
 
   /**
-   * PHÁT HÀNH token — chỉ NHTW phát hành đồng tiền đó được làm. Ví dụ: bank-vn nộp
-   * 1 tỷ VND thật vào NHTW Việt Nam, cb-vn mint 1 tỷ token VND cho bank-vn.
-   * Khi mạng đã chạy, đây là cách DUY NHẤT làm tổng cung tăng.
+   * LÀM GÌ: Phát hành thêm tiền vào tài khoản người nhận và tăng tổng cung (`totalSupply`).
+   * TẠI SAO CẦN: Chỉ NHTW phát hành đồng tiền đó mới được làm — bảo vệ chủ quyền tiền tệ 1:1 của từng nước.
    */
   private applyMint(tx: TxOf<'mint'>): string | null {
-    const payload = tx.payload;
+    const { to, currency: code, amount } = tx.payload;
 
     // KIỂM TRA
-    const currency = this.currencies.get(payload.currency);
-    if (!currency) return `Đồng tiền ${payload.currency} chưa được liên minh chấp nhận`;
+    const currency = this.currencies.get(code);
+    if (!currency) return `Đồng tiền ${code} chưa được liên minh chấp nhận`;
     if (currency.issuer !== tx.from) {
       const issuerId = this.members.get(currency.issuer)?.id ?? currency.issuer;
-      return `Chỉ bên phát hành của ${payload.currency} (${issuerId}) được phát hành`;
+      return `Chỉ bên phát hành của ${code} (${issuerId}) được phát hành`;
     }
-    const inactive = this.requireActive(tx.from, 'Bên phát hành') ?? this.requireActive(payload.to, 'Người nhận');
-    if (inactive) return inactive;
+    const issuerError = this.requireActive(tx.from, 'Bên phát hành');
+    if (issuerError) return issuerError;
+    const receiverError = this.requireActive(to, 'Người nhận');
+    if (receiverError) return receiverError;
 
     // GHI
-    this.credit(payload.to, payload.currency, payload.amount);
-    this.currencies.set(currency.code, { ...currency, totalSupply: addAmount(currency.totalSupply, payload.amount) });
+    this.credit(to, code, amount);
+    currency.totalSupply = addAmount(currency.totalSupply, amount);
     return null;
   }
 
   /**
-   * THU HỒI token — ngược với mint, khi ngân hàng rút tiền thật ra khỏi mạng.
-   * Ví dụ: bank-vn chuyển 200 triệu token VND về cb-vn, rồi cb-vn burn 200 triệu đó.
-   * NHTW chỉ huỷ được token MÌNH đang giữ, không đụng được vào tài khoản bên khác.
+   * LÀM GÌ: Thu hồi/huỷ tiền từ chính ví của NHTW phát hành và giảm tổng cung (`totalSupply`).
+   * TẠI SAO CẦN: Ngược lại với phát hành; NHTW chỉ được đốt số tiền chính mình đang giữ.
    */
   private applyBurn(tx: TxOf<'burn'>): string | null {
-    const payload = tx.payload;
+    const { currency: code, amount } = tx.payload;
 
     // KIỂM TRA
-    const currency = this.currencies.get(payload.currency);
-    if (!currency) return `Đồng tiền ${payload.currency} chưa được liên minh chấp nhận`;
-    if (currency.issuer !== tx.from) return `Chỉ bên phát hành của ${payload.currency} được thu hồi`;
-    const inactive = this.requireActive(tx.from, 'Bên phát hành');
-    if (inactive) return inactive;
-    const balance = this.getBalance(tx.from, payload.currency);
-    if (cmpAmount(balance, payload.amount) < 0) {
-      return `Bên phát hành chỉ giữ ${formatUnits(balance, currency.decimals)} ${payload.currency}`;
-    }
+    const currency = this.currencies.get(code);
+    if (!currency) return `Đồng tiền ${code} chưa được liên minh chấp nhận`;
+    if (currency.issuer !== tx.from) return `Chỉ bên phát hành của ${code} được thu hồi`;
+    const issuerError = this.requireActive(tx.from, 'Bên phát hành');
+    if (issuerError) return issuerError;
+    const balance = this.getBalance(tx.from, code);
+    if (isLess(balance, amount)) return `Bên phát hành chỉ giữ ${formatUnits(balance, currency.decimals)} ${code}`;
 
     // GHI
-    this.debit(tx.from, payload.currency, payload.amount);
-    this.currencies.set(currency.code, { ...currency, totalSupply: subAmount(currency.totalSupply, payload.amount) });
+    this.debit(tx.from, code, amount);
+    currency.totalSupply = subAmount(currency.totalSupply, amount);
     return null;
   }
 
   /**
-   * CHÀO HOÁN ĐỔI (PvP, bước 1). Ví dụ: bank-vn chào "tôi trả 100 triệu VND (give),
-   * bank-th trả 130.000 THB (receive)". 100 triệu VND bị KHOÁ ngay vào lệnh chào, nên
-   * bank-vn không tiêu được số tiền đó vào việc khác trong lúc chờ bank-th trả lời.
+   * LÀM GÌ: Hoán đổi PvP bước 1 — tạo lệnh chào và KHOÁ ngay tiền vế đi (`give`) khỏi ví bên chào.
+   * TẠI SAO CẦN: Khoá trước tiền để đảm bảo bên chào không tiêu mất số tiền này trong lúc chờ đối tác chấp nhận.
    */
   private applySwapOffer(tx: TxOf<'swap_offer'>, ctx: TxContext): string | null {
     const { counterparty, give, receive, expiresAt } = tx.payload;
 
     // KIỂM TRA
-    const inactive = this.requireActive(tx.from, 'Bên chào') ?? this.requireActive(counterparty, 'Đối tác');
-    if (inactive) return inactive;
+    const makerError = this.requireActive(tx.from, 'Bên chào');
+    if (makerError) return makerError;
+    const counterpartyError = this.requireActive(counterparty, 'Đối tác');
+    if (counterpartyError) return counterpartyError;
+
     const giveCurrency = this.currencies.get(give.currency);
-    if (!giveCurrency || !this.currencies.has(receive.currency)) return 'Có đồng tiền chưa được liên minh chấp nhận';
+    const receiveCurrency = this.currencies.get(receive.currency);
+    if (!giveCurrency || !receiveCurrency) return 'Có đồng tiền chưa được liên minh chấp nhận';
+
     if (expiresAt <= ctx.time) return 'Lệnh chào đã hết hạn ngay khi vào block';
+
     const balance = this.getBalance(tx.from, give.currency);
-    if (cmpAmount(balance, give.amount) < 0) {
+    if (isLess(balance, give.amount)) {
       const have = formatUnits(balance, giveCurrency.decimals);
       const need = formatUnits(give.amount, giveCurrency.decimals);
       return `Số dư ${give.currency} không đủ để khoá: có ${have}, cần ${need}`;
     }
 
-    // GHI — khoá vế "give": trừ khỏi tài khoản bên chào, giữ trong lệnh chào
+    // GHI: trừ tiền ví bên chào để khoá vào bảng `offers`
     this.debit(tx.from, give.currency, give.amount);
     this.offers.set(tx.hash, {
       id: tx.hash,
       maker: tx.from,
-      counterparty,
+      counterparty: counterparty,
       give: { ...give },
       receive: { ...receive },
-      expiresAt,
+      expiresAt: expiresAt,
       createdHeight: ctx.height,
     });
     return null;
   }
 
   /**
-   * CHẤP NHẬN HOÁN ĐỔI (PvP, bước 2). Ví dụ: bank-th chấp nhận ⇒ trong CÙNG giao dịch
-   * này, bank-vn nhận 130.000 THB và bank-th nhận 100 triệu VND đã khoá. Không có lúc
-   * nào một bên đã trả mà bên kia chưa trả.
+   * LÀM GÌ: Hoán đổi PvP bước 2 — chuyển đồng thời cả 2 vế tiền trong cùng 1 giao dịch.
+   * TẠI SAO CẦN: Loại bỏ rủi ro một bên trả rồi mà bên kia không trả (rủi ro Herstatt); thiếu tiền thì không vế nào chạy.
    */
   private applySwapAccept(tx: TxOf<'swap_accept'>, ctx: TxContext): string | null {
     // KIỂM TRA
     const offer = this.offers.get(tx.payload.offerId);
     if (!offer) return 'Lệnh chào không tồn tại hoặc đã đóng';
     if (offer.counterparty !== tx.from) return 'Chỉ đối tác được chỉ định mới chấp nhận được lệnh chào này';
-    const inactive = this.requireActive(tx.from, 'Bên chấp nhận') ?? this.requireActive(offer.maker, 'Bên chào');
-    if (inactive) return inactive;
+
+    const accepterError = this.requireActive(tx.from, 'Bên chấp nhận');
+    if (accepterError) return accepterError;
+    const makerError = this.requireActive(offer.maker, 'Bên chào');
+    if (makerError) return makerError;
+
     if (ctx.time > offer.expiresAt) return 'Lệnh chào đã hết hạn';
+
     const { give, receive } = offer;
     const balance = this.getBalance(tx.from, receive.currency);
-    if (cmpAmount(balance, receive.amount) < 0) {
+    if (isLess(balance, receive.amount)) {
       const decimals = this.currencies.get(receive.currency)?.decimals ?? 0;
       const have = formatUnits(balance, decimals);
       const need = formatUnits(receive.amount, decimals);
       return `Số dư ${receive.currency} không đủ: có ${have}, cần ${need} — không vế nào được chuyển`;
     }
 
-    // GHI — hai vế chuyển cùng lúc. Không debit vế "give" của bên chào: đã trừ từ lúc khoá
+    // GHI — hai vế đổi chủ cùng lúc
     this.debit(tx.from, receive.currency, receive.amount);
     this.credit(offer.maker, receive.currency, receive.amount);
-    this.credit(tx.from, give.currency, give.amount);
+    this.credit(tx.from, give.currency, give.amount); // tiền đã trừ lúc chào nên giờ chỉ cộng cho bên chấp nhận
     this.offers.delete(offer.id);
     return null;
   }
 
   /**
-   * HUỶ LỆNH CHÀO và hoàn tiền đã khoá cho bên chào. Ví dụ: bank-th không trả lời,
-   * bank-vn huỷ để lấy lại 100 triệu VND. Cả hai bên đều huỷ được. KHÔNG kiểm tra hết
-   * hạn, vì lệnh quá hạn mà không huỷ được thì tiền sẽ bị khoá mãi.
+   * LÀM GÌ: Huỷ lệnh chào PvP và hoàn trả toàn bộ tiền đã khoá về cho bên chào.
+   * TẠI SAO CẦN: Cho phép cả 2 bên huỷ kể cả khi đã hết hạn để tiền ký quỹ không bị kẹt vĩnh viễn.
    */
   private applySwapCancel(tx: TxOf<'swap_cancel'>): string | null {
     // KIỂM TRA
     const offer = this.offers.get(tx.payload.offerId);
     if (!offer) return 'Lệnh chào không tồn tại hoặc đã đóng';
     if (tx.from !== offer.maker && tx.from !== offer.counterparty) return 'Chỉ hai bên của lệnh chào được huỷ';
-    const inactive = this.requireActive(tx.from, 'Người huỷ');
-    if (inactive) return inactive;
+    const senderError = this.requireActive(tx.from, 'Người huỷ');
+    if (senderError) return senderError;
 
     // GHI
     this.credit(offer.maker, offer.give.currency, offer.give.amount);
@@ -514,22 +526,23 @@ export class WorldState {
     return null;
   }
 
+  /* ═════════════════════════════════════════════════════════════════════════
+     QUẢN TRỊ: đề xuất → phê duyệt → đủ 2/3 phiếu thì thực thi
+     ═════════════════════════════════════════════════════════════════════════ */
+
   /**
-   * ĐỀ XUẤT QUẢN TRỊ. Ví dụ: validator vn đề xuất đóng băng bank-th. Người đề xuất
-   * được tính luôn 1 phiếu đồng ý, nên mạng 4 validator chỉ cần thêm 2 phiếu nữa.
+   * LÀM GÌ: Validator tạo đề xuất quản trị mới và tự được tính luôn 1 phiếu đồng ý.
+   * TẠI SAO CẦN: Chỉ validator hiện tại mới có quyền đề xuất, ngân hàng thường không được làm.
    */
   private applyGovPropose(tx: TxOf<'gov_propose'>, ctx: TxContext): string | null {
-    // KIỂM TRA
     const validator = this.validatorByAddress(tx.from);
     if (!validator) return 'Chỉ validator hiện tại mới được đề xuất quyết định quản trị';
-    const action = tx.payload.action;
-    const error = this.checkGovAction(action);
+    const error = this.checkGovAction(tx.payload.action);
     if (error) return error;
 
-    // GHI (nằm trong recordApproval)
     return this.recordApproval({
       id: tx.hash,
-      action: structuredClone(action),
+      action: structuredClone(tx.payload.action),
       proposer: validator.id,
       approvals: [validator.id],
       createdHeight: ctx.height,
@@ -537,44 +550,47 @@ export class WorldState {
   }
 
   /**
-   * PHÊ DUYỆT một đề xuất đang chờ, mỗi validator một phiếu. Ví dụ: vn đã đề xuất,
-   * th phê duyệt (2/4, còn chờ), sg phê duyệt (3/4, đủ ngưỡng ⇒ thực thi ngay).
+   * LÀM GÌ: Validator bỏ thêm 1 phiếu phê duyệt cho đề xuất đang chờ (mỗi validator chỉ được bỏ 1 lần).
+   * TẠI SAO CẦN: Thêm phiếu trên bản sao trước để nếu bước thực thi bị lỗi thì đề xuất gốc không bị thay đổi.
    */
   private applyGovApprove(tx: TxOf<'gov_approve'>): string | null {
-    // KIỂM TRA
     const validator = this.validatorByAddress(tx.from);
     if (!validator) return 'Chỉ validator hiện tại mới được phê duyệt';
     const proposal = this.proposals.get(tx.payload.proposalId);
     if (!proposal) return 'Đề xuất không tồn tại hoặc đã được thực thi';
     if (proposal.approvals.includes(validator.id)) return `${validator.id} đã phê duyệt đề xuất này rồi`;
 
-    // GHI (nằm trong recordApproval). Thêm phiếu vào BẢN MỚI chứ không sửa đề xuất
-    // đang lưu, vì recordApproval vẫn có thể từ chối
-    return this.recordApproval({ ...proposal, approvals: [...proposal.approvals, validator.id] });
+    const updated = structuredClone(proposal);
+    updated.approvals.push(validator.id);
+    return this.recordApproval(updated);
   }
 
   /**
-   * Ghi nhận phiếu quản trị; nếu đủ ⌊2N/3⌋+1 validator HIỆN TẠI đồng ý thì thực thi
-   * ngay trong block này.
-   *   - Chỉ đếm validator hiện tại: phiếu của node đã bị loại không còn giá trị.
-   *   - Kiểm tra lại trước khi thực thi: từ lúc đề xuất tới lúc đủ phiếu, sổ cái có
-   *     thể đã đổi (ví dụ mã thành viên đó vừa được một đề xuất khác dùng mất).
+   * LÀM GÌ: Đếm phiếu của validator hiện tại — chưa đủ 2/3 thì cất chờ, đủ thì kiểm tra lại rồi thực thi ngay.
+   * TẠI SAO CẦN: Phải kiểm tra lại lúc đủ phiếu vì từ lúc đề xuất đến giờ sổ cái có thể đã thay đổi.
    */
   private recordApproval(proposal: GovProposal): string | null {
-    const currentIds = new Set(this.validators.map((validator) => validator.id));
-    const votes = proposal.approvals.filter((id) => currentIds.has(id)).length;
-    if (votes >= this.govQuorum()) {
-      const error = this.checkGovAction(proposal.action);
-      if (error) return `Đủ phiếu nhưng không thực thi được: ${error}`;
-      this.proposals.delete(proposal.id);
-      this.executeGov(proposal.action);
-    } else {
-      this.proposals.set(proposal.id, proposal);
+    let votes = 0;
+    for (const validator of this.validators) {
+      if (proposal.approvals.includes(validator.id)) votes += 1;
     }
+
+    if (votes < this.govQuorum()) {
+      this.proposals.set(proposal.id, proposal);
+      return null;
+    }
+
+    const error = this.checkGovAction(proposal.action);
+    if (error) return `Đủ phiếu nhưng không thực thi được: ${error}`;
+    this.proposals.delete(proposal.id);
+    this.executeGov(proposal.action);
     return null;
   }
 
-  /** Kiểm tra quyết định quản trị có còn hợp lệ với trạng thái hiện tại không */
+  /**
+   * LÀM GÌ: Kiểm tra quyết định quản trị có hợp lệ với sổ cái hiện tại không (trùng mã, sai vai trò, bỏ node cuối…).
+   * TẠI SAO CẦN: Chặn các quyết định vô lý như thêm mã trùng hay xoá mất validator cuối cùng của mạng.
+   */
   checkGovAction(action: GovAction): string | null {
     switch (action.type) {
       case 'add_member': {
@@ -586,14 +602,15 @@ export class WorldState {
       case 'set_frozen': {
         const member = this.members.get(action.address);
         if (!member) return 'Địa chỉ không phải thành viên';
-        if (member.frozen !== action.frozen) return null;
-        return action.frozen ? `${member.id} đã bị đóng băng sẵn` : `${member.id} đang không bị đóng băng`;
+        if (action.frozen && member.frozen) return `${member.id} đã bị đóng băng sẵn`;
+        if (!action.frozen && !member.frozen) return `${member.id} đang không bị đóng băng`;
+        return null;
       }
       case 'add_currency': {
-        const currency = action.currency;
-        if (this.currencies.has(currency.code)) return `Đồng tiền ${currency.code} đã tồn tại`;
-        const issuer = this.members.get(currency.issuer);
-        if (!issuer || issuer.role !== 'central_bank') return 'Bên phát hành phải là thành viên có vai trò central_bank (NHTW)';
+        const { code, issuer: issuerAddress } = action.currency;
+        if (this.currencies.has(code)) return `Đồng tiền ${code} đã tồn tại`;
+        const issuer = this.members.get(issuerAddress);
+        if (issuer?.role !== 'central_bank') return 'Bên phát hành phải là thành viên có vai trò central_bank (NHTW)';
         if (issuer.frozen) return 'Bên phát hành đang bị đóng băng';
         return null;
       }
@@ -604,22 +621,28 @@ export class WorldState {
         if (keyUsed) return 'Khoá công khai đã thuộc validator khác';
         return null;
       }
-      case 'remove_validator':
-        if (!this.validators.some((validator) => validator.id === action.id)) return `Không có validator ${action.id}`;
-        if (this.validators.length <= 1) return 'Không thể bỏ validator cuối cùng';
+      case 'remove_validator': {
+        const exists = this.validators.some((validator) => validator.id === action.id);
+        if (!exists) return `Không có validator ${action.id}`;
+        if (this.validators.length === 1) return 'Không thể bỏ validator cuối cùng';
         return null;
-      case 'add_observer':
-        return this.isNodeIdUsed(action.observer.id) ? `Mã ${action.observer.id} đã được dùng` : null;
-      case 'remove_observer':
-        return this.observers.some((observer) => observer.id === action.id) ? null : `Không có node quan sát ${action.id}`;
+      }
+      case 'add_observer': {
+        const id = action.observer.id;
+        if (this.isNodeIdUsed(id)) return `Mã ${id} đã được dùng`;
+        return null;
+      }
+      case 'remove_observer': {
+        const exists = this.observers.some((observer) => observer.id === action.id);
+        if (!exists) return `Không có node quan sát ${action.id}`;
+        return null;
+      }
     }
   }
 
   /**
-   * Thực thi quyết định (đã được kiểm tra hợp lệ).
-   * Các nhánh add_… lấy ra đúng từng trường cần lưu thay vì chép cả object: ai đó nhét
-   * thêm trường lạ vào đề xuất thì trường đó không lọt vào danh sách thành viên, đồng tiền,
-   * validator hay node quan sát (chỉ còn trong giao dịch gov_propose đã ghi vào block).
+   * LÀM GÌ: Ghi thay đổi của quyết định quản trị vào sổ cái.
+   * TẠI SAO CẦN: Khi thêm validator/observer luôn sắp xếp lại theo `id` để danh sách trên mọi node giống hệt nhau.
    */
   private executeGov(action: GovAction): void {
     switch (action.type) {
@@ -629,8 +652,8 @@ export class WorldState {
         break;
       }
       case 'set_frozen': {
-        const member = this.members.get(action.address)!; // "!" = chắc chắn có, checkGovAction đã kiểm tra
-        this.members.set(action.address, { ...member, frozen: action.frozen });
+        const member = this.members.get(action.address);
+        if (member) member.frozen = action.frozen;
         break;
       }
       case 'add_currency': {
@@ -640,10 +663,9 @@ export class WorldState {
       }
       case 'add_validator': {
         const { id, name, country, publicKey, url } = action.validator;
-        const added: ValidatorInfo = { id, name, country, publicKey, address: addressFromPublicKey(publicKey) };
-        if (url) added.url = url;
-        // Xếp theo id vì thứ tự danh sách ảnh hưởng tới stateRoot, mọi node phải giống nhau
-        this.validators = [...this.validators, added].sort((a, b) => a.id.localeCompare(b.id));
+        const validator: ValidatorInfo = { id, name, country, publicKey, address: addressFromPublicKey(publicKey) };
+        if (url) validator.url = url;
+        this.validators = [...this.validators, validator].sort((a, b) => a.id.localeCompare(b.id));
         break;
       }
       case 'remove_validator':
@@ -651,7 +673,8 @@ export class WorldState {
         break;
       case 'add_observer': {
         const { id, name, publicKey } = action.observer;
-        this.observers = [...this.observers, { id, name, publicKey }].sort((a, b) => a.id.localeCompare(b.id));
+        const observer: ObserverInfo = { id, name, publicKey };
+        this.observers = [...this.observers, observer].sort((a, b) => a.id.localeCompare(b.id));
         break;
       }
       case 'remove_observer':
@@ -660,9 +683,14 @@ export class WorldState {
     }
   }
 
-  /* ── Tiện ích nội bộ ──────────────────────────────────────────────────── */
+  /* ═════════════════════════════════════════════════════════════════════════
+     HÀM PHỤ
+     ═════════════════════════════════════════════════════════════════════════ */
 
-  /** null nếu là thành viên đang hoạt động, ngược lại trả lý do */
+  /**
+   * LÀM GÌ: Kiểm tra địa chỉ có phải thành viên và không bị đóng băng không.
+   * TẠI SAO CẦN: Chặn người ngoài liên minh và chặn tài khoản đã bị đóng băng gửi/nhận tiền.
+   */
   private requireActive(address: string, label: string): string | null {
     const member = this.members.get(address);
     if (!member) return `${label} (${short(address)}…) không phải thành viên của mạng`;
@@ -670,31 +698,48 @@ export class WorldState {
     return null;
   }
 
-  /** Validator và node quan sát dùng chung một bộ mã, không được trùng nhau */
+  /** LÀM GÌ: Kiểm tra mã node đã bị validator hoặc auditor nào dùng chưa (không cho trùng mã) */
   private isNodeIdUsed(id: string): boolean {
-    return this.validators.some((validator) => validator.id === id) || this.observers.some((observer) => observer.id === id);
+    const usedByValidator = this.validators.some((validator) => validator.id === id);
+    const usedByObserver = this.observers.some((observer) => observer.id === id);
+    return usedByValidator || usedByObserver;
   }
 
-  /** Địa chỉ chưa từng giao dịch thì coi như tài khoản trống: nonce 0, không có tiền */
-  private account(address: string): AccountState {
-    return this.accounts.get(address) ?? { nonce: 0, balances: {} };
+  /** LÀM GÌ: Lấy tài khoản của 1 địa chỉ, chưa có thì tự tạo tài khoản trống `{ nonce: 0, balances: {} }` */
+  private getOrCreateAccount(address: string): AccountState {
+    let account = this.accounts.get(address);
+    if (!account) {
+      account = { nonce: 0, balances: {} };
+      this.accounts.set(address, account);
+    }
+    return account;
   }
 
-  /** Cộng tiền vào tài khoản */
+  /** LÀM GÌ: Cộng thêm tiền vào tài khoản */
   private credit(address: string, currency: string, amount: Amount): void {
-    const account = this.account(address);
-    const total = addAmount(account.balances[currency] ?? '0', amount);
-    // [currency] = tên trường lấy từ biến: currency là 'VND' thì thay trường VND
-    this.accounts.set(address, { ...account, balances: { ...account.balances, [currency]: total } });
+    const account = this.getOrCreateAccount(address);
+    const oldBalance = account.balances[currency] ?? '0';
+    account.balances[currency] = addAmount(oldBalance, amount);
   }
 
-  /** Trừ tiền khỏi tài khoản — nơi gọi phải kiểm tra đủ số dư trước */
+  /**
+   * LÀM GÌ: Trừ tiền khỏi tài khoản; nếu về 0 thì xoá luôn mã tiền đó khỏi bảng số dư.
+   * TẠI SAO CẦN: Không lưu rác số 0 để `stateRoot` gọn và đồng nhất giữa mọi tài khoản.
+   */
   private debit(address: string, currency: string, amount: Amount): void {
-    const account = this.account(address);
-    const left = subAmount(account.balances[currency] ?? '0', amount);
-    const balances = { ...account.balances };
-    if (left === '0') delete balances[currency]; // không lưu số dư 0 ⇒ trạng thái gọn và tất định
-    else balances[currency] = left;
-    this.accounts.set(address, { ...account, balances });
+    const account = this.getOrCreateAccount(address);
+    const oldBalance = account.balances[currency] ?? '0';
+    const newBalance = subAmount(oldBalance, amount);
+    if (newBalance === '0') {
+      delete account.balances[currency];
+    } else {
+      account.balances[currency] = newBalance;
+    }
   }
+}
+
+/** LÀM GÌ: Sắp xếp lệnh chào / đề xuất theo thứ tự cũ trước mới sau để mọi node in ra giống nhau */
+function olderFirst(a: SwapOffer | GovProposal, b: SwapOffer | GovProposal): number {
+  if (a.createdHeight !== b.createdHeight) return a.createdHeight - b.createdHeight;
+  return a.id.localeCompare(b.id);
 }

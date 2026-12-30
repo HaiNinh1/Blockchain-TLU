@@ -1,152 +1,119 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 2 · SỔ CÁI]  keys.ts — Khoá, chữ ký số, địa chỉ ví
+   [TV2 · SỔ CÁI]  keys.ts — Tạo ví, ký số và kiểm tra chữ ký
    ───────────────────────────────────────────────────────────────────────────
-   • Tóm tắt 1 câu:   Tầng mật mã Ed25519 của hệ thống — tạo danh tính ví
-                      (cặp khoá + địa chỉ 0x...), ký số và xác minh chữ ký
-                      để chứng minh quyền sở hữu mà không cần máy chủ trung tâm.
-   • File này làm gì?  Sinh cặp khoá, KÝ dữ liệu và XÁC MINH chữ ký.
-   • Ai gọi file này?  ledger/transaction.ts, ledger/keystore.ts, ledger/state.ts,
-                       core/block.ts, consensus/*, network/auth.ts,
-                       config/genesis.ts, cli/index.ts
-   • File này gọi ai?  Thư viện crypto có sẵn của Node.js, core/hash.ts
+   • HÌNH DUNG NGOÀI ĐỜI:
+                  Như con dấu thật (lõi bên trong USB Token) — đúc con dấu mới,
+                  đóng dấu lên giấy chuyển tiền và soi xem dấu có thật không.
+   • LÀM GÌ:      Tạo cặp khoá & số tài khoản (địa chỉ ví), dùng khoá riêng để ký
+                  giao dịch và dùng khoá công khai để kiểm tra chữ ký (Ed25519).
+   • TẠI SAO CẦN: Mạng không có ngân hàng trung tâm giữ mật khẩu đăng nhập.
+                  Mỗi giao dịch phải có chữ ký số để chứng minh đúng chủ tài khoản
+                  tạo ra và nội dung không bị sửa trên đường gửi.
 
-   💡 CHỮ KÝ SỐ (thuộc mật mã khoá bất đối xứng) — giải thích bằng đời thường:
-      • Khoá riêng (private key) = con dấu chỉ mình bạn giữ → BÍ MẬT, dùng để KÝ.
-      • Khoá công khai (public key) = mẫu dấu đăng ký ở ngân hàng → công bố cho
-        mọi người, dùng để KIỂM TRA chữ ký có phải của bạn không.
-      • Ở đây chỉ KÝ chứ KHÔNG mã hoá: nội dung giao dịch ai trong mạng cũng đọc
-        được. Việc mã hoá (cất khoá riêng bằng mật khẩu) nằm ở keystore.ts.
-      • Từ khoá công khai KHÔNG suy ngược ra khoá riêng được (bài toán logarit
-        rời rạc trên đường cong elliptic — chưa ai giải nổi).
-      ⇒ Ai cũng kiểm tra được chữ ký của bạn, nhưng không ai giả được nó.
+   • Ý CHÍNH CẦN NHỚ:
+     - Khoá riêng (privateKey)    = con dấu bí mật, dùng để KÝ.
+     - Khoá công khai (publicKey) = mẫu dấu công khai, ai cũng dùng để KIỂM TRA chữ ký.
+     - Địa chỉ (address, 0x...)   = số tài khoản, tự tính từ khoá công khai để chống mạo danh.
+     - Ví KHÔNG giữ tiền: tiền nằm trên sổ cái chung (state.ts), ví chỉ giữ khoá chứng minh quyền chủ sở hữu.
    ═══════════════════════════════════════════════════════════════════════════ */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
 import { sha256 } from '../core/hash.js';
 
-/* TÁC DỤNG & Ý NGHĨA CỦA 2 HẰNG SỐ NÀY:
-   • TÁC DỤNG: Là 2 phần tiêu đề (header) chuẩn quốc tế `pkcs8` (16 byte cho khoá riêng)
-     và `spki` (12 byte cho khoá công khai) ở định dạng nhị phân `der`.
-   • Ý NGHĨA: Khoá Ed25519 lõi chỉ là 32 byte thô nên Node.js (`node:crypto`) không tự biết
-     nó thuộc thuật toán nào (Ed25519, RSA hay ECDSA) → bắt buộc bọc header này (bên trong có
-     cụm `06032b6570` là mã OID quốc tế của Ed25519). Chọn `der` (nhị phân Buffer) thay vì
-     `pem` (Base64 chữ) để nối thẳng bằng `Buffer.concat`, nhanh gọn không phải đổi qua Base64. */
-const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex'); // header PKCS#8 cho khoá riêng (16 byte)
-const SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');          // header SPKI cho khoá công khai (12 byte)
+/** Bộ 3 thông tin của 1 ví (hoặc 1 node): khoá riêng để ký, khoá công khai để kiểm tra, địa chỉ làm số tài khoản */
+export interface KeyPair {
+  privateKey: string; // 64 ký tự hex (32 byte) — BÍ MẬT
+  publicKey: string; // 64 ký tự hex (32 byte) — công khai
+  address: string; // "0x" + 40 ký tự hex (20 byte) — địa chỉ ví
+}
+
+/* Khoá Ed25519 lõi chỉ có 32 byte nên Node.js không tự biết là loại khoá gì.
+   Ghép 2 đoạn tiêu đề chuẩn (pkcs8 cho khoá riêng, spki cho khoá công khai, dạng nhị phân der)
+   vào trước 32 byte lõi để Node.js nhận ra đây là khoá Ed25519. */
+const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex'); // tiêu đề khoá riêng (16 byte)
+const SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex'); // tiêu đề khoá công khai (12 byte)
 
 /**
- * Ý NGHĨA CỦA "VÍ" TRONG BLOCKCHAIN:
- * • Ví KHÔNG hề đựng tiền — tiền chỉ là con số ghi trên sổ cái chung (`WorldState`).
- * • Ví thực chất là CHÙM CHÌA KHOÁ + SỐ TÀI KHOẢN để chứng minh quyền tiêu tiền khi
- *   không có ngân hàng trung tâm quản lý đăng nhập hay gửi mã OTP:
- *     - `privateKey` = con dấu bí mật (dùng để KÝ lệnh chuyển tiền).
- *     - `publicKey`  = mẫu dấu công khai (để 4 node đối chiếu chữ ký).
- *     - `address`    = số tài khoản rút gọn `0x...` (đưa cho người khác chuyển tiền vào).
+ * LÀM GÌ: Đổi khoá riêng từ chuỗi hex sang đối tượng khoá để Node.js dùng ký.
+ * TẠI SAO CẦN: Tách ra hàm riêng để đỡ phải lặp lại đoạn ghép PKCS8_PREFIX ở nhiều chỗ.
  */
-export interface KeyPair {
-  privateKey: string; // 32 byte = 64 ký tự hex — BÍ MẬT TUYỆT ĐỐI, dùng để KÝ
-  publicKey: string;  // 32 byte = 64 ký tự hex — công khai, dùng để XÁC MINH chữ ký
-  address: string;    // "0x" + 40 ký tự hex (20 byte) — địa chỉ ví rút gọn tính từ publicKey
+function toPrivateKeyObject(privateKeyHex: string): KeyObject {
+  const bytes = Buffer.concat([PKCS8_PREFIX, Buffer.from(privateKeyHex, 'hex')]);
+  return createPrivateKey({ key: bytes, format: 'der', type: 'pkcs8' });
 }
 
 /**
- * TÁC DỤNG: Đổi khoá công khai thành ĐỊA CHỈ VÍ rút gọn dạng `0x...` (20 byte đầu của SHA-256).
- * Ý NGHĨA:
- * • Rút gọn `publicKey` thành số tài khoản dễ dùng (giống độ dài địa chỉ Ethereum).
- * • Không cần ngân hàng cấp số tài khoản: ai cũng tự tính lại được từ `publicKey` để kiểm
- *   tra xem người gửi có đúng là chủ địa chỉ đó không (chống mạo danh).
+ * LÀM GÌ: Đổi khoá công khai từ chuỗi hex sang đối tượng khoá để Node.js kiểm tra chữ ký.
+ * TẠI SAO CẦN: Ghép SPKI_PREFIX vào trước 32 byte lõi để Node.js đọc được khoá công khai Ed25519.
+ */
+function toPublicKeyObject(publicKeyHex: string): KeyObject {
+  const bytes = Buffer.concat([SPKI_PREFIX, Buffer.from(publicKeyHex, 'hex')]);
+  return createPublicKey({ key: bytes, format: 'der', type: 'spki' });
+}
+
+/**
+ * LÀM GÌ: Tính địa chỉ ví dạng "0x..." từ khoá công khai (lấy 40 ký tự đầu của SHA-256).
+ * TẠI SAO CẦN: Ai cũng tự tính lại được địa chỉ từ khoá công khai để kiểm tra, chống mạo danh người gửi.
  */
 export function addressFromPublicKey(publicKeyHex: string): string {
-  return '0x' + sha256(Buffer.from(publicKeyHex, 'hex')).slice(0, 40);
-}
-
-/** Ghép header PKCS8 + 32 byte lõi → khoá riêng dạng đối tượng mà `node:crypto` dùng được */
-function toPrivateKeyObject(privateKeyHex: string): KeyObject {
-  return createPrivateKey({
-    key: Buffer.concat([PKCS8_PREFIX, Buffer.from(privateKeyHex, 'hex')]),
-    format: 'der',
-    type: 'pkcs8',
-  });
-}
-
-/** Ghép header SPKI + 32 byte lõi → khoá công khai dạng đối tượng mà `node:crypto` dùng được */
-function toPublicKeyObject(publicKeyHex: string): KeyObject {
-  return createPublicKey({
-    key: Buffer.concat([SPKI_PREFIX, Buffer.from(publicKeyHex, 'hex')]),
-    format: 'der',
-    type: 'spki',
-  });
+  const hash = sha256(Buffer.from(publicKeyHex, 'hex'));
+  return '0x' + hash.slice(0, 40);
 }
 
 /**
- * TÁC DỤNG (hàm lõi): Từ "hạt giống" 32 byte (`privateKey`) suy 1 chiều ra `{ privateKey, publicKey, address }`.
- * Ý NGHĨA:
- * • Gom quy trình dựng ví về 1 chỗ duy nhất để cả 2 cách tạo ví bên dưới đều dùng chung.
- * • Khi mở file ví (`keystore.ts`), từ khoá riêng tính lại được `publicKey` và `address`, rồi so
- *   với địa chỉ ghi trong file: không khớp tức là file đã hỏng hoặc bị sửa.
+ * LÀM GÌ: Từ khoá riêng 32 byte tính 1 chiều ra khoá công khai và địa chỉ ví.
+ * TẠI SAO CẦN: Hàm lõi dùng chung cho mọi cách tạo ví; chỉ tính xuôi được, không tính ngược lại khoá riêng.
  */
 export function keyPairFromSeed(seedHex: string): KeyPair {
-  // Đổi hex sang Buffer và kiểm tra bắt buộc dài đúng 32 byte
   const seed = Buffer.from(seedHex, 'hex');
   if (seed.length !== 32) throw new Error('Hạt giống phải dài đúng 32 byte');
 
-  // Bước 1: Đổi 32 byte lõi thành khoá riêng mà Node.js hiểu
-  const privateKeyObject = toPrivateKeyObject(seedHex);
+  // Tính khoá công khai từ khoá riêng rồi cắt lấy đúng 32 byte cuối (bỏ phần tiêu đề ở đầu)
+  const publicKeyObject = createPublicKey(toPrivateKeyObject(seedHex));
+  const publicKeyBytes = publicKeyObject.export({ format: 'der', type: 'spki' });
+  const publicKey = publicKeyBytes.subarray(-32).toString('hex');
 
-  // Bước 2: Suy ra khoá công khai từ khoá riêng, xuất SPKI DER (44 byte) rồi bóc 32 byte lõi cuối
-  const spki = createPublicKey(privateKeyObject).export({ format: 'der', type: 'spki' }) as Buffer;
-  const publicKey = spki.subarray(spki.length - 32).toString('hex');
-
-  // Bước 3: Tính địa chỉ ví từ publicKey và trả về bộ 3 hoàn chỉnh
-  return { privateKey: seedHex, publicKey, address: addressFromPublicKey(publicKey) };
+  return { privateKey: seedHex, publicKey: publicKey, address: addressFromPublicKey(publicKey) };
 }
 
 /**
- * TÁC DỤNG: "Sinh ví" NGẪU NHIÊN thật (mỗi lần gọi tạo ra 1 tài khoản mới hoàn toàn, giống MetaMask).
- * Ý NGHĨA:
- * • "Sinh ví" là bước tạo tài khoản mới để một người mới tham gia mạng có địa chỉ nhận tiền và khoá ký.
- * • Ví thật BẮT BUỘC phải sinh ngẫu nhiên, không sinh từ mật khẩu hay câu chữ dễ đoán.
- *   Lệnh `testnet` và `keygen` đều dùng hàm này.
+ * LÀM GÌ: Sinh cặp khoá ngẫu nhiên mới hoàn toàn (dùng cho lệnh `testnet` và `keygen`).
+ * TẠI SAO CẦN: Cách tạo ví an toàn dùng trên mạng thật, không ai đoán được khoá riêng.
  */
 export function generateKeyPair(): KeyPair {
   const { privateKey } = generateKeyPairSync('ed25519');
-  const der = privateKey.export({ format: 'der', type: 'pkcs8' }) as Buffer;
-  const seedHex = der.subarray(der.length - 32).toString('hex'); // bỏ header, giữ 32 byte lõi
+  const privateKeyBytes = privateKey.export({ format: 'der', type: 'pkcs8' });
+  const seedHex = privateKeyBytes.subarray(-32).toString('hex'); // lấy 32 byte lõi cuối
   return keyPairFromSeed(seedHex);
 }
 
 /**
- * Sinh cặp khoá CỐ ĐỊNH (tất định) từ một chuỗi — CHỈ DÙNG CHO KIỂM THỬ và demo
- * chạy trong bộ nhớ (src/demo.ts, tests/). Mạng thật sinh khoá ngẫu nhiên bằng
- * generateKeyPair() (lệnh `testnet` / `keygen`) và cất trong file keystore.
+ * LÀM GÌ: Sinh cặp khoá cố định từ một câu chữ (băm SHA-256 câu chữ đó làm hạt giống).
+ * TẠI SAO CẦN: Chỉ dùng cho test và demo để lần nào chạy cũng ra cùng địa chỉ; mạng thật không dùng vì dễ đoán.
  */
 export function keyPairFromPassphrase(passphrase: string): KeyPair {
   return keyPairFromSeed(sha256(passphrase));
 }
 
 /**
- * TÁC DỤNG: KÝ SỐ một thông điệp bằng khoá riêng Ed25519 → trả về chữ ký 64 byte (128 ký tự hex).
- * Ý NGHĨA:
- * • Vì mạng phi tập trung không có mật khẩu đăng nhập hay OTP, chữ ký số là bằng chứng duy nhất
- *   khẳng định: (1) đúng chính chủ ra lệnh, và (2) nội dung chưa bị ai sửa đổi.
- * • Tham số đầu là `null` vì Ed25519 tự tích hợp hàm băm SHA-512 bên trong, không cần chỉ định ngoài.
+ * LÀM GÌ: Dùng khoá riêng ký số lên một chuỗi nội dung, trả về chữ ký dạng hex.
+ * TẠI SAO CẦN: Chứng minh đúng chủ khoá đã ký và nội dung chưa bị sửa.
  */
 export function signMessage(message: string, privateKeyHex: string): string {
-  const signature = sign(null, Buffer.from(message, 'utf8'), toPrivateKeyObject(privateKeyHex));
+  const messageBytes = Buffer.from(message, 'utf8');
+  // Truyền null vì Ed25519 đã tự có sẵn hàm băm bên trong
+  const signature = sign(null, messageBytes, toPrivateKeyObject(privateKeyHex));
   return signature.toString('hex');
 }
 
 /**
- * TÁC DỤNG: XÁC MINH CHỮ KÝ bằng khoá công khai → trả `true` nếu chữ ký thật & nội dung nguyên vẹn, ngược lại `false`.
- * Ý NGHĨA:
- * • Giúp mọi node tự kiểm tra giao dịch và lá phiếu mà không cần tin ai hay cần biết khoá riêng.
- * • Phải bọc trong `try/catch` trả `false` để nếu kẻ xấu cố tình gửi chuỗi hex rác/sai độ dài
- *   lên API thì node chỉ từ chối giao dịch chứ KHÔNG bị crash sập tiến trình.
+ * LÀM GÌ: Dùng khoá công khai kiểm tra chữ ký — trả true nếu chữ ký thật và nội dung nguyên vẹn.
+ * TẠI SAO CẦN: Bọc try/catch trả false để nếu kẻ xấu gửi dữ liệu rác thì node chỉ từ chối, không bị sập.
  */
 export function verifySignature(message: string, signatureHex: string, publicKeyHex: string): boolean {
   try {
     const messageBytes = Buffer.from(message, 'utf8');
-    const signature = Buffer.from(signatureHex, 'hex');
-    return verify(null, messageBytes, toPublicKeyObject(publicKeyHex), signature);
+    const signatureBytes = Buffer.from(signatureHex, 'hex');
+    return verify(null, messageBytes, toPublicKeyObject(publicKeyHex), signatureBytes);
   } catch {
     return false;
   }

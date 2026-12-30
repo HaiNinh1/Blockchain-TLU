@@ -1,89 +1,98 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   [THÀNH VIÊN 2 · SỔ CÁI]  amount.ts — Số tiền là SỐ NGUYÊN, không bao giờ là số thực
+   [TV2 · SỔ CÁI]  amount.ts — Tính toán và định dạng số tiền chính xác
    ───────────────────────────────────────────────────────────────────────────
-   • File này làm gì?  Kiểm tra, cộng, trừ, so sánh và định dạng số tiền.
-   • Ai gọi file này?  ledger/transaction.ts, ledger/state.ts, cli/index.ts, demo.ts
-                       (web/app.js có bản viết riêng của formatUnits, parseUnits)
-   • File này gọi ai?  Không gọi ai.
+   • HÌNH DUNG NGOÀI ĐỜI:
+                  Như máy tính tiền chuyên dụng của ngân hàng — tính mọi số tiền theo
+                  đơn vị xu/satang bằng số nguyên lớn để không bao giờ sai dù 1 đồng.
+   • LÀM GÌ:      Kiểm tra, cộng, trừ, so sánh số tiền và đổi qua lại giữa dạng
+                  người đọc ("1,500.25") với dạng máy lưu ("150025").
+   • TẠI SAO CẦN: Kiểu số thường (number) trong JavaScript bị sai số lẻ
+                  (0.1 + 0.2 = 0.30000000000000004) và tràn số khi tính hàng nghìn tỷ.
+                  Trong thanh toán ngân hàng không được phép sai dù 1 đồng.
 
-   💡 VÌ SAO KHÔNG DÙNG number?
-      0.1 + 0.2 = 0.30000000000000004 trong JavaScript. Với tiền thì sai 1 đồng
-      cũng là sai. Ngoài ra number chỉ chính xác tới 2^53 ≈ 9 triệu tỷ.
-      ⇒ Lưu số tiền theo ĐƠN VỊ NHỎ NHẤT (VND: đồng, THB: satang = 1/100 baht)
-        dưới dạng chuỗi số nguyên, tính toán bằng BigInt. Ví dụ:
-           1,500.25 THB  →  "150025"     (decimals = 2)
-           2,000,000 VND →  "2000000"    (decimals = 0)
-        Cách viết: dấu phẩy ngăn hàng nghìn, dấu chấm ngăn phần lẻ.
+   • Ý CHÍNH CẦN NHỚ:
+     - Số tiền luôn lưu theo ĐƠN VỊ NHỎ NHẤT dưới dạng chuỗi số nguyên (vd "150025" = 1500.25 THB).
+     - Khi cộng, trừ, so sánh thì chuyển sang BigInt (số nguyên lớn tuỳ ý) nên luôn chính xác 100%.
+     - Mỗi đồng tiền có số chữ số lẻ riêng: VND có 0 số lẻ, THB/SGD/MYR có 2 số lẻ.
    ═══════════════════════════════════════════════════════════════════════════ */
 import type { Amount } from '../types.js';
 
-/** Số nguyên không âm, không có số 0 ở đầu, tối đa 36 chữ số */
+/** Mẫu số tiền hợp lệ: "0", hoặc số nguyên dương không có số 0 thừa ở đầu (tối đa 36 chữ số) */
 const AMOUNT_RE = /^(0|[1-9][0-9]{0,35})$/;
 
-export function isAmount(value: unknown): value is Amount {
+/**
+ * LÀM GÌ: Kiểm tra giá trị có phải chuỗi số tiền hợp lệ không (không âm, không thập phân, không số 0 thừa).
+ * TẠI SAO CẦN: Chặn dữ liệu rác và đảm bảo cùng 1 số tiền luôn viết giống nhau (vd "10" chứ không phải "010").
+ */
+export function isAmount(value: unknown): boolean {
   return typeof value === 'string' && AMOUNT_RE.test(value);
 }
 
-/** Số tiền hợp lệ VÀ lớn hơn 0 */
-export function isPositiveAmount(value: unknown): value is Amount {
+/** LÀM GÌ: Kiểm tra số tiền hợp lệ và lớn hơn 0 (chặn giao dịch 0 đồng) */
+export function isPositiveAmount(value: unknown): boolean {
   return isAmount(value) && value !== '0';
 }
 
-/** Chuỗi → BigInt để tính toán. Chuỗi không phải số tiền hợp lệ thì ném lỗi */
+/** LÀM GÌ: Kiểm tra rồi đổi chuỗi số tiền sang kiểu BigInt để tính toán chính xác */
 export function toBig(amount: Amount): bigint {
   if (!isAmount(amount)) throw new Error(`Số tiền không hợp lệ: ${String(amount)}`);
   return BigInt(amount);
 }
 
+/** LÀM GÌ: Cộng 2 số tiền (`a + b`) bằng BigInt để không bị tràn số khi giao dịch hàng nghìn tỷ */
 export function addAmount(a: Amount, b: Amount): Amount {
-  return (toBig(a) + toBig(b)).toString();
-}
-
-/** a − b; ném lỗi nếu kết quả âm (gọi sau khi đã kiểm tra đủ số dư) */
-export function subAmount(a: Amount, b: Amount): Amount {
-  const result = toBig(a) - toBig(b);
-  if (result < 0n) throw new Error(`Số dư âm: ${a} − ${b}`); // 0n là số 0 kiểu BigInt
+  const result = toBig(a) + toBig(b);
   return result.toString();
 }
 
-/** -1 nếu a < b, 0 nếu bằng, 1 nếu a > b */
-export function cmpAmount(a: Amount, b: Amount): -1 | 0 | 1 {
-  const left = toBig(a);
-  const right = toBig(b);
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
+/**
+ * LÀM GÌ: Trừ 2 số tiền (`a − b`), báo lỗi ngay nếu kết quả nhỏ hơn 0.
+ * TẠI SAO CẦN: Chốt an toàn cuối cùng để số dư và tổng cung không bao giờ bị âm.
+ */
+export function subAmount(a: Amount, b: Amount): Amount {
+  const result = toBig(a) - toBig(b);
+  if (result < 0n) throw new Error(`Số dư âm: ${a} − ${b}`); // 0n = số 0 kiểu BigInt
+  return result.toString();
 }
 
 /**
- * Đổi số người dùng gõ ("1500.25", "1,500.25", "2000000") sang đơn vị nhỏ nhất.
- * Ném lỗi nếu có nhiều chữ số lẻ hơn đồng tiền cho phép.
- * Ví dụ với THB (decimals = 2):  "1,500.5" → nguyên "1500", lẻ "5" → "1500" + "50" → "150050"
+ * LÀM GÌ: So sánh `a < b` bằng BigInt.
+ * TẠI SAO CẦN: Không so thẳng 2 chuỗi được vì JavaScript coi chuỗi "9" lớn hơn "10".
  */
-export function parseUnits(human: string, decimals: number): Amount {
-  const cleaned = String(human).trim().replace(/[_,\s]/g, ''); // bỏ dấu phân cách hàng nghìn
-  // Cặp ngoặc thứ 1 bắt phần nguyên, thứ 2 bắt phần lẻ. (?:…)? = cả cụm ".số" có thể vắng mặt
-  const match = /^([0-9]+)(?:\.([0-9]+))?$/.exec(cleaned);
-  if (!match) throw new Error(`Không đọc được số tiền "${human}"`);
-
-  const whole = match[1]; // phần trước dấu chấm
-  const fraction = match[2] ?? ''; // phần sau dấu chấm, có thể không có
-  if (fraction.length > decimals) throw new Error(`Đồng tiền này chỉ có ${decimals} chữ số lẻ`);
-
-  // Thêm số 0 cho đủ số chữ số lẻ rồi ghép liền: chỉ là nối chuỗi, không nhân chia nên không sai số
-  const units = BigInt(whole + fraction.padEnd(decimals, '0'));
-  return units.toString();
+export function isLess(a: Amount, b: Amount): boolean {
+  return toBig(a) < toBig(b);
 }
 
-/** Đổi từ đơn vị nhỏ nhất sang dạng dễ đọc — ngược với parseUnits: ("150025", 2) → "1,500.25" */
+/**
+ * LÀM GÌ: Đổi số tiền người dùng gõ sang đơn vị nhỏ nhất (vd THB 2 số lẻ: "1,500.5" → "150050").
+ * TẠI SAO CẦN: Người dùng nhập số bình thường còn sổ cái lưu số nguyên chính xác; báo lỗi nếu nhập dư số lẻ.
+ */
+export function parseUnits(human: string, decimals: number): Amount {
+  const cleaned = String(human).replace(/[_,\s]/g, ''); // bỏ dấu phẩy, gạch dưới, dấu cách
+  if (!/^[0-9]+(\.[0-9]+)?$/.test(cleaned)) throw new Error(`Không đọc được số tiền "${human}"`);
+
+  const parts = cleaned.split('.');
+  const whole = parts[0]; // phần nguyên
+  const fraction = parts[1] ?? ''; // phần lẻ
+  if (fraction.length > decimals) throw new Error(`Đồng tiền này chỉ có ${decimals} chữ số lẻ`);
+
+  // Bù số 0 cho đủ `decimals` chữ số lẻ rồi qua BigInt để bỏ số 0 thừa ở đầu
+  const digits = whole + fraction.padEnd(decimals, '0');
+  return BigInt(digits).toString();
+}
+
+/**
+ * LÀM GÌ: Đổi đơn vị nhỏ nhất về dạng dễ đọc có dấu phẩy và dấu chấm (vd "150025" → "1,500.25").
+ * TẠI SAO CẦN: Ngược lại với `parseUnits`, dùng để in số dư đẹp cho người xem.
+ */
 export function formatUnits(amount: Amount, decimals: number): string {
-  // Thêm số 0 ở đầu để luôn có ít nhất 1 chữ số phần nguyên: ("5", 2) → "005" → "0.05"
+  // Thêm số 0 ở đầu để số nhỏ hơn 1 vẫn có số 0 phần nguyên (vd "5" → "005" → "0.05")
   const digits = toBig(amount).toString().padStart(decimals + 1, '0');
-  const splitAt = digits.length - decimals;
-  const whole = digits.slice(0, splitAt);
-  const fraction = digits.slice(splitAt);
-  // Chèn dấu phẩy ở chỗ mà từ đó đến hết số còn đúng 3, 6, 9… chữ số: "2000000" → "2,000,000"
-  // (\B: không chèn ở đầu số; (?=…): chỉ nhìn phía sau, không xoá ký tự nào)
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return fraction ? `${grouped}.${fraction}` : grouped;
+
+  const whole = digits.slice(0, digits.length - decimals);
+  const fraction = digits.slice(digits.length - decimals);
+
+  const wholeWithCommas = BigInt(whole).toLocaleString('en-US'); // chèn dấu phẩy hàng nghìn
+  if (fraction === '') return wholeWithCommas;
+  return `${wholeWithCommas}.${fraction}`;
 }
