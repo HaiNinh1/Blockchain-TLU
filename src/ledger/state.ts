@@ -13,7 +13,7 @@
    • Ý CHÍNH CẦN NHỚ:
      - 8 nghiệp vụ gồm: chuyển tiền (transfer), phát hành/thu hồi (mint/burn),
        hoán đổi ngoại tệ PvP an toàn (swap_offer/accept/cancel), và bỏ phiếu quản trị
-       đạt >= 2/3 NHTW (gov_propose/approve).
+       đạt >= 2/3 validator (gov_propose/approve).
      - Nguyên tắc "kiểm tra hết rồi mới ghi": sai bất kỳ điều kiện nào thì từ chối luôn,
        không làm thay đổi một số liệu nào trên sổ cái.
      - Không dùng giờ máy (Date.now) hay số ngẫu nhiên mà lấy giờ của block (ctx.time),

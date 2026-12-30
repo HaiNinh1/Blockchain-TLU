@@ -12,9 +12,9 @@
 
    • Ý CHÍNH CẦN NHỚ:
      - Mỗi nước có 3 khoá tách biệt quyền:
-       1. Node validator (vn, th, sg, my): bỏ phiếu đồng thuận block.
-       2. Ví NHTW (cb-vn...): phát hành/thu hồi tiền và biểu quyết quản trị.
-       3. Ví NHTM (bank-vn...): chuyển tiền và hoán đổi ngoại tệ.
+       1. Node validator (vn, th, sg, my): bỏ phiếu đồng thuận block và biểu quyết quản trị.
+       2. Ví NHTW (cb-vn...): chỉ phát hành/thu hồi đồng tiền của nước mình (mint/burn).
+       3. Ví NHTM (bank-vn...): chuyển tiền và hoán đổi ngoại tệ PvP.
      - Số dư ban đầu của mọi ví đều bằng 0 (tiền phải do NHTW tự phát hành qua lệnh mint).
      - Mọi tên ngân hàng trong mạng mẫu đều là GIẢ LẬP phục vụ demo.
    ═══════════════════════════════════════════════════════════════════════════ */
